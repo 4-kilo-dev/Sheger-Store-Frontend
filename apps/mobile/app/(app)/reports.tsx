@@ -56,9 +56,19 @@ export default function ReportsScreen() {
   const { authUser } = useAppContext();
   const role = (authUser?.role || "").toLowerCase();
   const isAdminOrSupervisor = role === "admin" || role === "supervisor";
-  const canViewStaffWorkSheets = isAdminOrSupervisor;
-  const visibleTabs = canViewStaffWorkSheets ? TABS : BASE_TABS;
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Revenue & Bookings");
+  const roleKeys = (authUser?.roles?.length ? authUser.roles : [role]).map((r) => r.toLowerCase());
+  // Finance pays crew, so it gets the crew Staff Work Sheets only (same as the web Reports page).
+  const isFinance = roleKeys.includes("finance");
+  const financeOnly = isFinance && !isAdminOrSupervisor && !roleKeys.includes("ccr");
+  const canViewStaffWorkSheets = isAdminOrSupervisor || isFinance;
+  const visibleTabs = financeOnly
+    ? ([STAFF_WORK_SHEETS_TAB] as const)
+    : canViewStaffWorkSheets
+      ? TABS
+      : BASE_TABS;
+  const [tab, setTab] = useState<(typeof TABS)[number]>(
+    financeOnly ? STAFF_WORK_SHEETS_TAB : "Revenue & Bookings",
+  );
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [status, setStatus] = useState("");
@@ -73,30 +83,37 @@ export default function ReportsScreen() {
   const bookingsQuery = useQuery({
     queryKey: ["reports-bookings", { status, startDate, endDate, location }],
     queryFn: () => getBookingsReportApi({ status, startDate, endDate, location }),
+    enabled: !financeOnly,
   });
   const revenueQuery = useQuery({
     queryKey: ["reports-revenue", { startDate, endDate }],
     queryFn: () => getRevenueReportApi({ startDate, endDate }),
+    enabled: !financeOnly,
   });
   const inventoryQuery = useQuery({
     queryKey: ["reports-inventory"],
     queryFn: () => getInventoryReportApi(),
+    enabled: !financeOnly,
   });
   const customersQuery = useQuery({
     queryKey: ["reports-customers"],
     queryFn: () => getCustomersReportApi(),
+    enabled: !financeOnly,
   });
   const evaluationsQuery = useQuery({
     queryKey: ["reports-evaluations", { startDate, endDate }],
     queryFn: () => getEvaluationsReportApi({ startDate, endDate }),
+    enabled: !financeOnly,
   });
   const canceledQuery = useQuery({
     queryKey: ["reports-canceled", { startDate, endDate }],
     queryFn: () => getCanceledBookingsReportApi({ startDate, endDate }),
+    enabled: !financeOnly,
   });
   const upcomingQuery = useQuery({
     queryKey: ["reports-upcoming"],
     queryFn: () => getUpcomingBookingsReportApi(7),
+    enabled: !financeOnly,
   });
   const freelancerQuery = useQuery({
     queryKey: ["reports-freelancer-workload", { startDate: sheetStartDate, endDate: sheetEndDate }],
@@ -117,9 +134,7 @@ export default function ReportsScreen() {
     enabled: canViewStaffWorkSheets && tab === STAFF_WORK_SHEETS_TAB,
   });
 
-  const safeTab = (visibleTabs as readonly string[]).includes(tab)
-    ? tab
-    : ("Revenue & Bookings" as const);
+  const safeTab = (visibleTabs as readonly string[]).includes(tab) ? tab : visibleTabs[0];
 
   return (
     <Screen>
@@ -131,46 +146,48 @@ export default function ReportsScreen() {
         </AppText>
       </View>
 
-      <Section title="Filters" icon={BarChart3}>
-        <View style={styles.filterRow}>
-          <View style={{ flex: 1 }}>
-            <AppText variant="small" color={colors.text2}>
-              Start date
-            </AppText>
-            <DatePickerInput
-              value={startDate}
-              onChangeText={setStartDate}
-              placeholder="Select start date"
-              maximumDate={endDateObject}
-            />
+      {financeOnly ? null : (
+        <Section title="Filters" icon={BarChart3}>
+          <View style={styles.filterRow}>
+            <View style={{ flex: 1 }}>
+              <AppText variant="small" color={colors.text2}>
+                Start date
+              </AppText>
+              <DatePickerInput
+                value={startDate}
+                onChangeText={setStartDate}
+                placeholder="Select start date"
+                maximumDate={endDateObject}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText variant="small" color={colors.text2}>
+                End date
+              </AppText>
+              <DatePickerInput
+                value={endDate}
+                onChangeText={setEndDate}
+                placeholder="Select end date"
+                minimumDate={startDateObject}
+              />
+            </View>
           </View>
-          <View style={{ flex: 1 }}>
-            <AppText variant="small" color={colors.text2}>
-              End date
-            </AppText>
-            <DatePickerInput
-              value={endDate}
-              onChangeText={setEndDate}
-              placeholder="Select end date"
-              minimumDate={startDateObject}
-            />
+          <View style={styles.filterRow}>
+            <View style={{ flex: 1 }}>
+              <AppText variant="small" color={colors.text2}>
+                Status
+              </AppText>
+              <Input value={status} onChangeText={setStatus} placeholder="e.g. CONFIRMED" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText variant="small" color={colors.text2}>
+                Location
+              </AppText>
+              <Input value={location} onChangeText={setLocation} placeholder="Search location..." />
+            </View>
           </View>
-        </View>
-        <View style={styles.filterRow}>
-          <View style={{ flex: 1 }}>
-            <AppText variant="small" color={colors.text2}>
-              Status
-            </AppText>
-            <Input value={status} onChangeText={setStatus} placeholder="e.g. CONFIRMED" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <AppText variant="small" color={colors.text2}>
-              Location
-            </AppText>
-            <Input value={location} onChangeText={setLocation} placeholder="Search location..." />
-          </View>
-        </View>
-      </Section>
+        </Section>
+      )}
 
       <SegmentedTabs
         tabs={visibleTabs}

@@ -97,7 +97,8 @@ export function ReportsPage() {
     roleKeys.includes("oo") ||
     roleKeys.includes("operations_officer") ||
     roleKeys.includes("chief_tech") ||
-    roleKeys.includes("cto");
+    roleKeys.includes("cto") ||
+    roleKeys.includes("finance");
 
   if (!isManagementReporter) {
     return <AssignedStaffWorksheet />;
@@ -183,6 +184,10 @@ function ManagementReportsPage() {
     roleKeys.includes("oo") || roleKeys.includes("operations_officer");
   const isChiefTechnician = roleKeys.includes("chief_tech") || roleKeys.includes("cto");
   const isAdminOrSupervisor = userRole === "admin" || userRole === "supervisor";
+  // Finance pays crew, so it gets the crew Staff Work Sheets (not the other reports).
+  const isFinance = roleKeys.includes("finance");
+  const isCcr = roleKeys.includes("ccr");
+  const canViewStaffWorkSheets = isAdminOrSupervisor || isChiefTechnician || isFinance;
   const canViewBusinessReports = can(PERMISSION.REPORT_BUSINESS_VIEW);
 
   const renderedTabs = useMemo(() => {
@@ -199,21 +204,27 @@ function ManagementReportsPage() {
         { id: "staff_work_sheets" as const, label: "Staff Work Sheets" },
       ];
     }
+    if (isFinance && !isAdminOrSupervisor && !isCcr) {
+      return [{ id: "staff_work_sheets" as const, label: "Staff Work Sheets" }];
+    }
     const visibleTabs = canViewBusinessReports
       ? TABS
       : TABS.filter(
           (tab) => tab.id !== "revenue_bookings" && tab.id !== "client_directory",
         );
-    if (isAdminOrSupervisor) {
+    if (isAdminOrSupervisor || isFinance) {
       return [
         ...visibleTabs,
         { id: "staff_work_sheets" as const, label: "Staff Work Sheets" }
       ];
     }
     return visibleTabs;
-  }, [canViewBusinessReports, isAdminOrSupervisor, isChiefTechnician, isOperationsOfficer]);
+  }, [canViewBusinessReports, isAdminOrSupervisor, isCcr, isChiefTechnician, isFinance, isOperationsOfficer]);
 
-  const [activeTab, setActiveTab] = useState<TabId>("inventory_health");
+  // Open on Inventory Health when the role has it, otherwise on its first tab (Finance has only Staff Work Sheets).
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    renderedTabs.some((tab) => tab.id === "inventory_health") ? "inventory_health" : renderedTabs[0].id,
+  );
   
   // Filters State
   const [startDate, setStartDate] = useState("");
@@ -360,7 +371,7 @@ function ManagementReportsPage() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: (isAdminOrSupervisor || isChiefTechnician) && activeTab === "staff_work_sheets",
+    enabled: canViewStaffWorkSheets && activeTab === "staff_work_sheets",
   });
 
   const {
@@ -374,7 +385,7 @@ function ManagementReportsPage() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: (isAdminOrSupervisor || isChiefTechnician) && activeTab === "staff_work_sheets",
+    enabled: canViewStaffWorkSheets && activeTab === "staff_work_sheets",
   });
 
   const isTabLoading = useMemo(() => {
