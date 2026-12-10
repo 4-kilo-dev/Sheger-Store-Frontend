@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { runWithPollTimeout } from "@vortex/utils";
+import { useAppContext } from "@/context/AppContext";
 import {
   acceptAssignmentApi,
   checkoutReverseApi,
@@ -705,6 +706,7 @@ export function useUpdateCustomField() {
 
 export function useToggleRolePermission() {
   const queryClient = useQueryClient();
+  const { refreshPermissions } = useAppContext();
   return useMutation({
     mutationFn: ({
       roleId,
@@ -718,7 +720,10 @@ export function useToggleRolePermission() {
       active
         ? addRolePermissionApi(roleId, permissionId)
         : removeRolePermissionApi(roleId, permissionId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["roles-with-permissions"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["roles-with-permissions"] });
+      void refreshPermissions(true);
+    },
   });
 }
 

@@ -49,8 +49,11 @@ import {
   type NumeralsSystem,
 } from "@/context/CalendarSystemContext";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useAppContext } from "@/context/AppContext";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import {
+  filterSupersededReportPermissions,
+  humanizePermissionKey,
+  PERMISSION,
+} from "@/lib/auth/permission-keys";
 import { colors, radius } from "@/theme/tokens";
 import type { Permission, RoleWithPermissions, CustomFieldDefinition } from "@/types/domain";
 
@@ -81,9 +84,8 @@ export default function SettingsScreen() {
   const [active, setActive] = useState<(typeof PANELS)[number]>("Company");
   const [savingSettings, setSavingSettings] = useState(false);
   const { can } = usePermissions();
-  const { authUser, activeProfile } = useAppContext();
   const canManageRoles = can(PERMISSION.ROLE_MANAGE);
-  const isAdmin = (authUser?.role || activeProfile?.role || "").toLowerCase() === "admin";
+  const isAdmin = can(PERMISSION.SETTINGS_MANAGE);
 
   const rolesQuery = useRolesWithPermissions();
   const permsQuery = usePermissionsCatalog();
@@ -175,7 +177,7 @@ export default function SettingsScreen() {
     }
 
     const grouped: { domain: string; perms: Permission[] }[] = [];
-    for (const permission of byKey.values()) {
+    for (const permission of filterSupersededReportPermissions([...byKey.values()])) {
       const domain = permission.key.includes(".")
         ? permission.key.slice(0, permission.key.indexOf("."))
         : "other";
@@ -314,11 +316,7 @@ export default function SettingsScreen() {
                       <View key={perm.id} style={styles.permissionRow}>
                         <View style={{ flex: 1 }}>
                           <AppText style={{ fontWeight: "700" }}>
-                            {perm.key
-                              .split(".")
-                              .pop()
-                              ?.replace(/_/g, " ")
-                              .replace(/\b\w/g, (l) => l.toUpperCase())}
+                            {humanizePermissionKey(perm.key)}
                           </AppText>
                           <AppText variant="small" color={colors.text3}>
                             {perm.key}

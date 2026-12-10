@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { 
@@ -28,9 +28,10 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
+import { refreshAuthUserSilently } from "@/features/auth/services/auth.api";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import { usePermissions } from "@/hooks/use-permissions";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import { PERMISSION, REPORT_TAB_PERMISSIONS } from "@/lib/auth/permission-keys";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useDateFormatter, useCalendarSystem } from "@/context/CalendarSystemContext";
 import {
@@ -78,29 +79,25 @@ const _Route = createFileRoute("/reports")({
   component: ReportsPage,
 });
 
-const TABS = [
-  { id: "revenue_bookings", label: "Revenue & Bookings" },
-  { id: "inventory_health", label: "Inventory Health" },
-  { id: "client_directory", label: "Client Directory" },
-  { id: "quality_crew", label: "Quality & Crew" },
-  { id: "audit_logs", label: "Audit Logs" }
+const ALL_TABS = [
+  { id: "revenue_bookings", label: "Revenue & Bookings", permission: PERMISSION.REPORT_REVENUE_BOOKINGS_VIEW },
+  { id: "inventory_health", label: "Inventory Health", permission: PERMISSION.REPORT_INVENTORY_VIEW },
+  { id: "client_directory", label: "Client Directory", permission: PERMISSION.REPORT_CLIENTS_VIEW },
+  { id: "quality_crew", label: "Quality & Crew", permission: PERMISSION.REPORT_QUALITY_CREW_VIEW },
+  { id: "audit_logs", label: "Audit Logs", permission: PERMISSION.REPORT_AUDIT_LOGS_VIEW },
+  { id: "staff_work_sheets", label: "Staff Work Sheets", permission: PERMISSION.REPORT_STAFF_WORKSHEETS_VIEW },
 ] as const;
 
-type TabId = "revenue_bookings" | "inventory_health" | "client_directory" | "quality_crew" | "audit_logs" | "staff_work_sheets";
+type TabId = (typeof ALL_TABS)[number]["id"];
 
 export function ReportsPage() {
-  const authUser = useAuthUser();
-  const roleKeys = (authUser?.roles || [authUser?.role || ""]).map((role) => role.toLowerCase());
-  const isManagementReporter =
-    roleKeys.includes("admin") ||
-    roleKeys.includes("ccr") ||
-    roleKeys.includes("oo") ||
-    roleKeys.includes("operations_officer") ||
-    roleKeys.includes("chief_tech") ||
-    roleKeys.includes("cto") ||
-    roleKeys.includes("finance");
+  const { canAny } = usePermissions();
 
-  if (!isManagementReporter) {
+  useEffect(() => {
+    void refreshAuthUserSilently();
+  }, []);
+
+  if (!canAny([...REPORT_TAB_PERMISSIONS])) {
     return <AssignedStaffWorksheet />;
   }
 
@@ -176,55 +173,35 @@ function ManagementReportsPage() {
   const { formatDate } = useDateFormatter();
   const { calendarSystem } = useCalendarSystem();
   const { currency, formatMoney } = useSystemCurrency();
-  const authUser = useAuthUser();
   const { can } = usePermissions();
-  const userRole = authUser?.role?.toLowerCase() || "";
-  const roleKeys = (authUser?.roles || [userRole]).map((role) => role.toLowerCase());
-  const isOperationsOfficer =
-    roleKeys.includes("oo") || roleKeys.includes("operations_officer");
-  const isChiefTechnician = roleKeys.includes("chief_tech") || roleKeys.includes("cto");
-  const isAdminOrSupervisor = userRole === "admin" || userRole === "supervisor";
-  // Finance pays crew, so it gets the crew Staff Work Sheets (not the other reports).
-  const isFinance = roleKeys.includes("finance");
-  const isCcr = roleKeys.includes("ccr");
-  const canViewStaffWorkSheets = isAdminOrSupervisor || isChiefTechnician || isFinance;
-  const canViewBusinessReports = can(PERMISSION.REPORT_BUSINESS_VIEW);
 
-  const renderedTabs = useMemo(() => {
-    if (isOperationsOfficer) {
-      return TABS.filter(
-        (tab) => tab.id === "inventory_health" || tab.id === "quality_crew",
-      );
-    }
-    if (isChiefTechnician) {
-      return [
-        ...TABS.filter(
-          (tab) => tab.id !== "revenue_bookings" && tab.id !== "client_directory",
-        ),
-        { id: "staff_work_sheets" as const, label: "Staff Work Sheets" },
-      ];
-    }
-    if (isFinance && !isAdminOrSupervisor && !isCcr) {
-      return [{ id: "staff_work_sheets" as const, label: "Staff Work Sheets" }];
-    }
-    const visibleTabs = canViewBusinessReports
-      ? TABS
-      : TABS.filter(
-          (tab) => tab.id !== "revenue_bookings" && tab.id !== "client_directory",
-        );
-    if (isAdminOrSupervisor || isFinance) {
-      return [
-        ...visibleTabs,
-        { id: "staff_work_sheets" as const, label: "Staff Work Sheets" }
-      ];
-    }
-    return visibleTabs;
-  }, [canViewBusinessReports, isAdminOrSupervisor, isCcr, isChiefTechnician, isFinance, isOperationsOfficer]);
+  const canViewRevenueBookings = can(PERMISSION.REPORT_REVENUE_BOOKINGS_VIEW);
+  const canViewInventory = can(PERMISSION.REPORT_INVENTORY_VIEW);
+  const canViewClients = can(PERMISSION.REPORT_CLIENTS_VIEW);
+  const canViewQualityCrew = can(PERMISSION.REPORT_QUALITY_CREW_VIEW);
+  const canViewAuditLogs = can(PERMISSION.REPORT_AUDIT_LOGS_VIEW);
+  const canViewStaffWorkSheets = can(PERMISSION.REPORT_STAFF_WORKSHEETS_VIEW);
 
-  // Open on Inventory Health when the role has it, otherwise on its first tab (Finance has only Staff Work Sheets).
-  const [activeTab, setActiveTab] = useState<TabId>(() =>
-    renderedTabs.some((tab) => tab.id === "inventory_health") ? "inventory_health" : renderedTabs[0].id,
+  const renderedTabs = useMemo(
+    () => ALL_TABS.filter((tab) => can(tab.permission)),
+    [can],
   );
+
+  // Open on Inventory Health when permitted, otherwise on the role's first permitted tab.
+  const preferredDefaultTab: TabId = renderedTabs.some((tab) => tab.id === "inventory_health")
+    ? "inventory_health"
+    : (renderedTabs[0]?.id ?? "staff_work_sheets");
+
+  const [activeTab, setActiveTab] = useState<TabId>(preferredDefaultTab);
+  const currentTab: TabId = renderedTabs.some((tab) => tab.id === activeTab)
+    ? activeTab
+    : preferredDefaultTab;
+
+  useEffect(() => {
+    if (renderedTabs.length > 0 && !renderedTabs.some((tab) => tab.id === activeTab)) {
+      setActiveTab(preferredDefaultTab);
+    }
+  }, [activeTab, preferredDefaultTab, renderedTabs]);
   
   // Filters State
   const [startDate, setStartDate] = useState("");
@@ -285,21 +262,22 @@ function ManagementReportsPage() {
   }, [qualityDays, qualityView]);
 
   // Queries
-  const { data: bookingsReport, isLoading: loadingBookings, refetch: refetchBookings } = useQuery({
+  const { data: bookingsReport, isLoading: loadingBookings } = useQuery({
     queryKey: ["reports-bookings", { status, startDate, endDate, location }],
     queryFn: () => getBookingsReportApi({ status, startDate, endDate, location }),
-    enabled: canViewBusinessReports,
+    enabled: canViewRevenueBookings,
   });
 
   const { data: inventoryReport = [], isLoading: loadingInventory } = useQuery({
     queryKey: ["reports-inventory"],
     queryFn: () => getInventoryReportApi(),
+    enabled: canViewInventory,
   });
 
   const { data: revenueReport, isLoading: loadingRevenue } = useQuery({
     queryKey: ["reports-revenue", { startDate, endDate }],
     queryFn: () => getRevenueReportApi({ startDate, endDate }),
-    enabled: canViewBusinessReports,
+    enabled: canViewRevenueBookings,
   });
 
   const revenueBookingCount = useMemo(() => {
@@ -323,12 +301,13 @@ function ManagementReportsPage() {
   const { data: customersReport = [], isLoading: loadingCustomers } = useQuery({
     queryKey: ["reports-customers"],
     queryFn: () => getCustomersReportApi(),
-    enabled: canViewBusinessReports,
+    enabled: canViewClients,
   });
 
   const { data: evaluationsReport, isLoading: loadingEvaluations } = useQuery({
     queryKey: ["reports-evaluations", qualityDateRange],
     queryFn: () => getEvaluationsReportApi(qualityDateRange),
+    enabled: canViewQualityCrew,
   });
 
   const qualityCrewOptions = useMemo(
@@ -349,11 +328,13 @@ function ManagementReportsPage() {
   const { data: canceledReport = [], isLoading: loadingCanceled } = useQuery({
     queryKey: ["reports-canceled", { startDate, endDate }],
     queryFn: () => getCanceledBookingsReportApi({ startDate, endDate }),
+    enabled: canViewAuditLogs,
   });
 
   const { data: upcomingReport = [], isLoading: loadingUpcoming } = useQuery({
     queryKey: ["reports-upcoming"],
     queryFn: () => getUpcomingBookingsReportApi(7),
+    enabled: canViewAuditLogs,
   });
 
   // Staff Work Sheets — freelancer pay metrics (auto-load + refetch on date change)
@@ -371,7 +352,7 @@ function ManagementReportsPage() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: canViewStaffWorkSheets && activeTab === "staff_work_sheets",
+    enabled: canViewStaffWorkSheets && currentTab === "staff_work_sheets",
   });
 
   const {
@@ -385,11 +366,11 @@ function ManagementReportsPage() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: canViewStaffWorkSheets && activeTab === "staff_work_sheets",
+    enabled: canViewStaffWorkSheets && currentTab === "staff_work_sheets",
   });
 
   const isTabLoading = useMemo(() => {
-    switch (activeTab) {
+    switch (currentTab) {
       case "revenue_bookings": return loadingBookings || loadingRevenue;
       case "inventory_health": return loadingInventory;
       case "client_directory": return loadingCustomers;
@@ -404,16 +385,16 @@ function ManagementReportsPage() {
         );
       default: return false;
     }
-  }, [activeTab, loadingBookings, loadingRevenue, loadingInventory, loadingCustomers, loadingEvaluations, loadingCanceled, loadingUpcoming, loadingFreelancerWorkload, fetchingFreelancerWorkload, loadingDriverTripsReport, fetchingDriverTripsReport]);
+  }, [currentTab, loadingBookings, loadingRevenue, loadingInventory, loadingCustomers, loadingEvaluations, loadingCanceled, loadingUpcoming, loadingFreelancerWorkload, fetchingFreelancerWorkload, loadingDriverTripsReport, fetchingDriverTripsReport]);
 
   // Contextual CSV Exporter
   function handleExportCSV() {
     let headers: string[] = [];
     let rows: Array<Array<string | number | null | undefined>> = [];
-    const filename = `vortex-report-${activeTab}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `vortex-report-${currentTab}-${new Date().toISOString().slice(0, 10)}.csv`;
 
     try {
-      if (activeTab === "revenue_bookings") {
+      if (currentTab === "revenue_bookings") {
         headers = [
           "Type",
           "Booking Code",
@@ -448,7 +429,7 @@ function ManagementReportsPage() {
             b.createdAt,
           ]);
         });
-      } else if (activeTab === "inventory_health") {
+      } else if (currentTab === "inventory_health") {
         headers = ["Category", "Name", "Total Quantity", "Checked Out", "Damaged", "Missing", "Available", "Unit"];
         inventoryReport.forEach((c) => {
           c.pools.forEach((p) => {
@@ -464,7 +445,7 @@ function ManagementReportsPage() {
             ]);
           });
         });
-      } else if (activeTab === "client_directory") {
+      } else if (currentTab === "client_directory") {
         headers = ["Customer Name", "Phone", "Total Bookings", "Completed Bookings", "Revenue Contribution"];
         rows = customersReport.map((c) => [
           c.name,
@@ -473,7 +454,7 @@ function ManagementReportsPage() {
           c.completedBookings,
           c.totalRevenueContributed,
         ]);
-      } else if (activeTab === "quality_crew") {
+      } else if (currentTab === "quality_crew") {
         headers = ["Name", "Booking Code", "Client Name", "Event Date", "Total Score"];
         rows = qualityEvaluations.map((e) => [
           e.evaluatorName,
@@ -482,7 +463,7 @@ function ManagementReportsPage() {
           e.eventDate,
           e.scores.reduce((sum, score) => sum + (Number.parseFloat(score.score) || 0), 0).toFixed(2),
         ]);
-      } else if (activeTab === "audit_logs") {
+      } else if (currentTab === "audit_logs") {
         headers = [
           "Log Type",
           "Booking/Entity",
@@ -517,7 +498,7 @@ function ManagementReportsPage() {
             u.hasBom ? "BOM Ready" : "BOM Missing",
           ]);
         });
-      } else if (activeTab === "staff_work_sheets") {
+      } else if (currentTab === "staff_work_sheets") {
         headers = [
           "Type",
           "Name",
@@ -609,13 +590,13 @@ function ManagementReportsPage() {
             size="sm"
             className="flex items-center gap-1.5 h-8.5 text-[11px] font-bold cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" /> Export {renderedTabs.find((t) => t.id === activeTab)?.label || "Report"} CSV
+            <Download className="h-3.5 w-3.5" /> Export {renderedTabs.find((t) => t.id === currentTab)?.label || "Report"} CSV
           </Button>
         </div>
       </div>
 
       {/* Interactive Filters Bar */}
-      {activeTab !== "staff_work_sheets" && activeTab !== "quality_crew" && (
+      {currentTab !== "staff_work_sheets" && currentTab !== "quality_crew" && (
         <div 
           className="mb-5 rounded-lg border p-4 flex flex-wrap items-center gap-4 text-[12px] no-print"
           style={{ borderColor: "var(--border)", background: "var(--surface)" }}
@@ -705,7 +686,7 @@ function ManagementReportsPage() {
         />
 
         {/* Status Filter */}
-        {activeTab === "revenue_bookings" && (
+        {currentTab === "revenue_bookings" && (
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -732,7 +713,7 @@ function ManagementReportsPage() {
       </div>
       )}
 
-      {activeTab === "quality_crew" && (
+      {currentTab === "quality_crew" && (
         <div
           className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border p-3 text-[12px] no-print"
           style={{ borderColor: "var(--border)", background: "var(--surface)" }}
@@ -795,7 +776,7 @@ function ManagementReportsPage() {
       {/* Tabs Navigation Header */}
       <div className="scrollable-tabs border-b mb-6 no-print" style={{ borderColor: "var(--border)" }}>
         {renderedTabs.map((tab) => {
-          const active = activeTab === tab.id;
+          const active = currentTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -819,7 +800,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 1: REVENUE & BOOKINGS */}
         {/* ========================================================================= */}
-        {activeTab === "revenue_bookings" && (
+        {currentTab === "revenue_bookings" && (
           <div className="space-y-4">
             {/* KPI Cards Strip */}
             <div className="grid gap-3 md:grid-cols-4">
@@ -1016,7 +997,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 2: INVENTORY HEALTH */}
         {/* ========================================================================= */}
-        {activeTab === "inventory_health" && (
+        {currentTab === "inventory_health" && (
           <div className="space-y-4">
             {loadingInventory ? (
               <div className="text-center py-12 text-zinc-500">Loading stock reports...</div>
@@ -1104,7 +1085,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 3: CLIENT DIRECTORY */}
         {/* ========================================================================= */}
-        {activeTab === "client_directory" && (
+        {currentTab === "client_directory" && (
           <div className="rounded-lg border" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
             <div className="border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
               <span className="text-[13px] font-bold">Repeat clients & lifetime valuations</span>
@@ -1162,7 +1143,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 4: QUALITY & CREW */}
         {/* ========================================================================= */}
-        {activeTab === "quality_crew" && (
+        {currentTab === "quality_crew" && (
           <div className="space-y-4">
             {loadingEvaluations ? (
               <div className="text-center py-12 text-zinc-500">Loading performance data...</div>
@@ -1223,7 +1204,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 5: AUDIT LOGS */}
         {/* ========================================================================= */}
-        {activeTab === "audit_logs" && (
+        {currentTab === "audit_logs" && (
           <div className="grid gap-5 xl:grid-cols-[1.2fr_1fr]">
             {/* Canceled Bookings Audit Log */}
             <div className="rounded-lg border flex flex-col" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
@@ -1360,7 +1341,7 @@ function ManagementReportsPage() {
         {/* ========================================================================= */}
         {/* TAB 6: STAFF WORK SHEETS — freelancer pay workload */}
         {/* ========================================================================= */}
-        {activeTab === "staff_work_sheets" && (
+        {currentTab === "staff_work_sheets" && (
           <div className="space-y-4">
             <div className="rounded-lg border p-4 space-y-3 no-print" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
               <div className="flex items-center gap-2">

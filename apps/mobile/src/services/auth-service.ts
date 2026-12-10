@@ -176,4 +176,29 @@ export const authService = {
     const mustChangePassword = await getMustChangePassword();
     return { profile: toProfile(authUser), authUser, mustChangePassword };
   },
+
+  async refreshSessionSilently(): Promise<AuthSession | null> {
+    const token = await authStorage.getToken();
+    if (!token) return null;
+
+    try {
+      const me = await client.get<MeResponse>("/api/auth/me", { skipAuthRedirect: true });
+      const current = (await authStorage.getUser()) as AuthUser | null;
+      const authUser: AuthUser = {
+        id: me.id,
+        name: me.name,
+        email: me.email,
+        phone: me.phone,
+        team: current?.team,
+        roles: [...(me.roles ?? [])].sort(),
+        permissions: [...(me.permissions ?? [])].sort(),
+        role: me.roles?.[0] || "staff",
+      };
+      await persistAuthUser(authUser);
+      const mustChangePassword = await getMustChangePassword();
+      return { profile: toProfile(authUser), authUser, mustChangePassword };
+    } catch {
+      return null;
+    }
+  },
 };

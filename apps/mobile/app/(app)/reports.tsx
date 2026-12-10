@@ -10,13 +10,14 @@ import {
   Truck,
   Users,
 } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   AppText,
   Button,
   DatePickerInput,
+  EmptyState,
   ErrorState,
   Input,
   LoadingState,
@@ -27,6 +28,8 @@ import {
   StatCard,
 } from "@/components/ui";
 import { useAppContext } from "@/context/AppContext";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSION } from "@/lib/auth/permission-keys";
 import { colors } from "@/theme/tokens";
 import { formatCompactCurrency, formatCurrency, formatSqm, pct } from "@/utils/format";
 import { useDateFormatter } from "@/context/CalendarSystemContext";
@@ -43,33 +46,43 @@ import {
 } from "@/services/reports.api";
 import { shareCsv, toCsv } from "@/utils/share-csv";
 
-const BASE_TABS = [
-  "Revenue & Bookings",
-  "Inventory Health",
-  "Client Directory",
-  "Quality & Crew",
-  "Audit Logs",
+const TAB_CONFIGS = [
+  { label: "Revenue & Bookings", permission: PERMISSION.REPORT_REVENUE_BOOKINGS_VIEW },
+  { label: "Inventory Health", permission: PERMISSION.REPORT_INVENTORY_VIEW },
+  { label: "Client Directory", permission: PERMISSION.REPORT_CLIENTS_VIEW },
+  { label: "Quality & Crew", permission: PERMISSION.REPORT_QUALITY_CREW_VIEW },
+  { label: "Audit Logs", permission: PERMISSION.REPORT_AUDIT_LOGS_VIEW },
+  { label: "Staff Work Sheets", permission: PERMISSION.REPORT_STAFF_WORKSHEETS_VIEW },
 ] as const;
+
+type ReportTabLabel = (typeof TAB_CONFIGS)[number]["label"];
 const STAFF_WORK_SHEETS_TAB = "Staff Work Sheets" as const;
-const TABS = [...BASE_TABS, STAFF_WORK_SHEETS_TAB] as const;
 
 export default function ReportsScreen() {
-  const { authUser } = useAppContext();
-  const role = (authUser?.role || "").toLowerCase();
-  const isAdminOrSupervisor = role === "admin" || role === "supervisor";
-  const roleKeys = (authUser?.roles?.length ? authUser.roles : [role]).map((r) => r.toLowerCase());
-  // Finance pays crew, so it gets the crew Staff Work Sheets only (same as the web Reports page).
-  const isFinance = roleKeys.includes("finance");
-  const financeOnly = isFinance && !isAdminOrSupervisor && !roleKeys.includes("ccr");
-  const canViewStaffWorkSheets = isAdminOrSupervisor || isFinance;
-  const visibleTabs = financeOnly
-    ? ([STAFF_WORK_SHEETS_TAB] as const)
-    : canViewStaffWorkSheets
-      ? TABS
-      : BASE_TABS;
-  const [tab, setTab] = useState<(typeof TABS)[number]>(
-    financeOnly ? STAFF_WORK_SHEETS_TAB : "Revenue & Bookings",
+  const { refreshPermissions } = useAppContext();
+  const { can } = usePermissions();
+
+  useEffect(() => {
+    void refreshPermissions();
+  }, [refreshPermissions]);
+
+  const canViewRevenueBookings = can(PERMISSION.REPORT_REVENUE_BOOKINGS_VIEW);
+  const canViewInventory = can(PERMISSION.REPORT_INVENTORY_VIEW);
+  const canViewClients = can(PERMISSION.REPORT_CLIENTS_VIEW);
+  const canViewQualityCrew = can(PERMISSION.REPORT_QUALITY_CREW_VIEW);
+  const canViewAuditLogs = can(PERMISSION.REPORT_AUDIT_LOGS_VIEW);
+  const canViewStaffWorkSheets = can(PERMISSION.REPORT_STAFF_WORKSHEETS_VIEW);
+
+  const visibleTabs = useMemo<ReportTabLabel[]>(
+    () => TAB_CONFIGS.filter((entry) => can(entry.permission)).map((entry) => entry.label),
+    [can],
   );
+  const preferredDefaultTab: ReportTabLabel = visibleTabs.includes("Inventory Health")
+    ? "Inventory Health"
+    : (visibleTabs[0] ?? "Revenue & Bookings");
+  const [tab, setTab] = useState<ReportTabLabel>(preferredDefaultTab);
+  const safeTab: ReportTabLabel = visibleTabs.includes(tab) ? tab : preferredDefaultTab;
+
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [status, setStatus] = useState("");
@@ -84,37 +97,37 @@ export default function ReportsScreen() {
   const bookingsQuery = useQuery({
     queryKey: ["reports-bookings", { status, startDate, endDate, location }],
     queryFn: () => getBookingsReportApi({ status, startDate, endDate, location }),
-    enabled: !financeOnly,
+    enabled: canViewRevenueBookings,
   });
   const revenueQuery = useQuery({
     queryKey: ["reports-revenue", { startDate, endDate }],
     queryFn: () => getRevenueReportApi({ startDate, endDate }),
-    enabled: !financeOnly,
+    enabled: canViewRevenueBookings,
   });
   const inventoryQuery = useQuery({
     queryKey: ["reports-inventory"],
     queryFn: () => getInventoryReportApi(),
-    enabled: !financeOnly,
+    enabled: canViewInventory,
   });
   const customersQuery = useQuery({
     queryKey: ["reports-customers"],
     queryFn: () => getCustomersReportApi(),
-    enabled: !financeOnly,
+    enabled: canViewClients,
   });
   const evaluationsQuery = useQuery({
     queryKey: ["reports-evaluations", { startDate, endDate }],
     queryFn: () => getEvaluationsReportApi({ startDate, endDate }),
-    enabled: !financeOnly,
+    enabled: canViewQualityCrew,
   });
   const canceledQuery = useQuery({
     queryKey: ["reports-canceled", { startDate, endDate }],
     queryFn: () => getCanceledBookingsReportApi({ startDate, endDate }),
-    enabled: !financeOnly,
+    enabled: canViewAuditLogs,
   });
   const upcomingQuery = useQuery({
     queryKey: ["reports-upcoming"],
     queryFn: () => getUpcomingBookingsReportApi(7),
-    enabled: !financeOnly,
+    enabled: canViewAuditLogs,
   });
   const freelancerQuery = useQuery({
     queryKey: ["reports-freelancer-workload", { startDate: sheetStartDate, endDate: sheetEndDate }],
@@ -123,7 +136,7 @@ export default function ReportsScreen() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: canViewStaffWorkSheets && tab === STAFF_WORK_SHEETS_TAB,
+    enabled: canViewStaffWorkSheets && safeTab === STAFF_WORK_SHEETS_TAB,
   });
   const driverTripsReportQuery = useQuery({
     queryKey: ["reports-driver-trips", { startDate: sheetStartDate, endDate: sheetEndDate }],
@@ -132,10 +145,26 @@ export default function ReportsScreen() {
         startDate: sheetStartDate || undefined,
         endDate: sheetEndDate || undefined,
       }),
-    enabled: canViewStaffWorkSheets && tab === STAFF_WORK_SHEETS_TAB,
+    enabled: canViewStaffWorkSheets && safeTab === STAFF_WORK_SHEETS_TAB,
   });
 
-  const safeTab = (visibleTabs as readonly string[]).includes(tab) ? tab : visibleTabs[0];
+  if (visibleTabs.length === 0) {
+    return (
+      <Screen>
+        <View>
+          <AppText variant="eyebrow">Business Intelligence</AppText>
+          <AppText variant="title">Operations Reports</AppText>
+          <AppText variant="subtitle">
+            Booking, revenue, equipment, and crew performance from the reporting APIs.
+          </AppText>
+        </View>
+        <EmptyState
+          title="No report permissions"
+          detail="Grant report tab permissions to this role in Settings."
+        />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -147,7 +176,7 @@ export default function ReportsScreen() {
         </AppText>
       </View>
 
-      {financeOnly ? null : (
+      {safeTab === STAFF_WORK_SHEETS_TAB || safeTab === "Quality & Crew" ? null : (
         <Section title="Filters" icon={BarChart3}>
           <View style={styles.filterRow}>
             <View style={{ flex: 1 }}>
@@ -193,7 +222,7 @@ export default function ReportsScreen() {
       <SegmentedTabs
         tabs={visibleTabs}
         value={safeTab}
-        onChange={(next) => setTab(next as (typeof TABS)[number])}
+        onChange={(next) => setTab(next as ReportTabLabel)}
       />
 
       {safeTab === "Revenue & Bookings" ? (

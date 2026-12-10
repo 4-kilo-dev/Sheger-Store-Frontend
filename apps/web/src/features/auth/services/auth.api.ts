@@ -118,10 +118,36 @@ export async function getMeApi(): Promise<MeResponse> {
 
 let sessionValidated = false;
 let sessionValidationInFlight: Promise<boolean> | null = null;
+const SILENT_REFRESH_THROTTLE_MS = 30_000;
+let lastSilentRefreshAt = 0;
+let silentRefreshInFlight: Promise<void> | null = null;
 
 function hasStoredToken(): boolean {
   const token = authStorage.getToken();
   return !!(token && token !== "undefined" && token !== "null");
+}
+
+function sortedArraysEqual(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+): boolean {
+  const a = [...(left ?? [])].sort();
+  const b = [...(right ?? [])].sort();
+  if (a.length !== b.length) return false;
+  return a.every((value, idx) => value === b[idx]);
+}
+
+function authUsersEqual(left: AuthUser | null, right: AuthUser): boolean {
+  if (!left) return false;
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.email === right.email &&
+    (left.phone ?? "") === (right.phone ?? "") &&
+    left.role === right.role &&
+    sortedArraysEqual(left.roles, right.roles) &&
+    sortedArraysEqual(left.permissions, right.permissions)
+  );
 }
 
 export function isSessionValidated(): boolean {
@@ -137,6 +163,60 @@ export function markSessionValidated(): void {
 export function resetSessionValidation(): void {
   sessionValidated = false;
   sessionValidationInFlight = null;
+  lastSilentRefreshAt = 0;
+  silentRefreshInFlight = null;
+}
+
+/**
+ * Refresh the stored user permissions silently in the background.
+ * Never clears auth or redirects to /login on errors, and only updates
+ * storage when user identity, roles, or permissions actually changed.
+ */
+export function refreshAuthUserSilently(options?: { force?: boolean }): Promise<void> {
+  if (typeof window === "undefined" || !hasStoredToken()) {
+    return Promise.resolve();
+  }
+  const force = options?.force === true;
+  if (!force && silentRefreshInFlight) {
+    return silentRefreshInFlight;
+  }
+  const now = Date.now();
+  if (!force && now - lastSilentRefreshAt < SILENT_REFRESH_THROTTLE_MS) {
+    return Promise.resolve();
+  }
+
+  const run = client
+    .get<MeResponse>("/api/auth/me", { skipAuthRedirect: true } as RequestInit)
+    .then((me) => {
+      lastSilentRefreshAt = Date.now();
+      const roles = [...(me.roles ?? [])].sort();
+      const permissions = [...(me.permissions ?? [])].sort();
+      const currentUser = authStorage.getUser() as AuthUser | null;
+      const nextUser: AuthUser = {
+        id: me.id,
+        name: me.name,
+        email: me.email,
+        phone: me.phone,
+        team: currentUser?.team,
+        roles,
+        permissions,
+        role: roles[0] || "staff",
+      };
+      if (!authUsersEqual(currentUser, nextUser)) {
+        persistAuthUser(nextUser);
+      }
+    })
+    .catch(() => {
+      // Swallow all errors so background sync never disrupts an active session.
+    })
+    .finally(() => {
+      if (silentRefreshInFlight === run) {
+        silentRefreshInFlight = null;
+      }
+    });
+
+  silentRefreshInFlight = run;
+  return run;
 }
 
 /**

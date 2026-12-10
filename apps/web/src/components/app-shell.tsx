@@ -8,8 +8,8 @@ import { useState, useEffect, type ReactNode } from "react";
 import { useMobile } from "@/hooks/use-mobile";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import { usePermissions } from "@/hooks/use-permissions";
-import { logoutApi } from "@/features/auth/services/auth.api";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import { logoutApi, refreshAuthUserSilently } from "@/features/auth/services/auth.api";
+import { PERMISSION, REPORT_TAB_PERMISSIONS } from "@/lib/auth/permission-keys";
 import { useNotifications } from "@/features/notifications/context/NotificationsContext";
 
 const NAV = [
@@ -36,7 +36,7 @@ const NAV_PERMISSIONS: Record<string, string[]> = {
   "/checkout": [PERMISSION.INVENTORY_CHECKOUT, PERMISSION.INVENTORY_CHECKIN],
   "/damage-report": [PERMISSION.DAMAGE_REPORT],
   "/staff": [PERMISSION.USER_VIEW],
-  "/reports": ["report.view", PERMISSION.EVAL_VIEW],
+  "/reports": [...REPORT_TAB_PERMISSIONS],
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -117,6 +117,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Sync React state with the actual DOM on mount
     setTheme(document.documentElement.classList.contains("light") ? "light" : "dark");
+  }, []);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      void refreshAuthUserSilently();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAuthUserSilently();
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, []);
 
   // Close mobile drawer on route change

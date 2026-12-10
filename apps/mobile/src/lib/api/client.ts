@@ -6,7 +6,7 @@ const BASE_URL = process.env.EXPO_PUBLIC_API_URL?.trim() || "";
 const REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 60_000;
 
-type RequestOptions = RequestInit & { timeoutMs?: number };
+type RequestOptions = RequestInit & { timeoutMs?: number; skipAuthRedirect?: boolean };
 
 class ApiError extends Error {
   status: number;
@@ -59,7 +59,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   const url = targetPath.startsWith("http") ? targetPath : `${BASE_URL}${targetPath}`;
 
-  const { timeoutMs, ...requestInit } = options;
+  const { timeoutMs, skipAuthRedirect, ...requestInit } = options;
   const headers = new Headers(requestInit.headers);
   if (!headers.has("Content-Type") && !(requestInit.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
@@ -100,7 +100,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && !skipAuthRedirect) {
       await authStorage.clearToken();
       await authStorage.clearUser();
       if (onUnauthorized) {

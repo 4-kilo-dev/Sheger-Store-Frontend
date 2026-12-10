@@ -37,9 +37,10 @@ import {
   setStaffFreelancerApi,
   type RoleWithPermissions,
 } from "@/features/users/services/staff.api";
+import { refreshAuthUserSilently } from "@/features/auth/services/auth.api";
 import { getBookingsApi } from "@/features/bookings/services/bookings.api";
 import { usePermissions } from "@/hooks/use-permissions";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import { filterSupersededReportPermissions, PERMISSION } from "@/lib/auth/permission-keys";
 import { toast } from "sonner";
 import { useDateFormatter } from "@/context/CalendarSystemContext";
 import {
@@ -168,6 +169,7 @@ export function StaffPage() {
       toast.success(variables.granted ? "Permission revoked" : "Permission granted");
       queryClient.invalidateQueries({ queryKey: ["roles-with-permissions"] });
       setPendingPermissionByRole((current) => ({ ...current, [variables.roleId]: "" }));
+      void refreshAuthUserSilently({ force: true });
     },
     onError: (error: any) => {
       toast.error(error.message || "Failed to update role permission");
@@ -518,7 +520,12 @@ export function StaffPage() {
                   person.roleKey === role.key ||
                   person.role.toLowerCase() === role.displayName.toLowerCase(),
               );
-              const availablePermissions = permissions.filter(
+              const visibleCatalogPermissions = filterSupersededReportPermissions(permissions);
+              const visibleRolePermissions = filterSupersededReportPermissions(
+                role.permissions,
+                permissions,
+              );
+              const availablePermissions = visibleCatalogPermissions.filter(
                 (permission) => !role.permissions.some((granted) => granted.id === permission.id),
               );
               const selectedPermissionId = pendingPermissionByRole[role.id] || "";
@@ -543,7 +550,7 @@ export function StaffPage() {
                         className="rounded border px-2 py-0.5 text-[10px] font-semibold"
                         style={{ borderColor: "var(--border)", color: "var(--text-2)" }}
                       >
-                        {role.permissions.length} permissions
+                        {visibleRolePermissions.length} permissions
                       </span>
                       {canManageRoles && !role.isSystem && (
                         <button
@@ -594,7 +601,7 @@ export function StaffPage() {
                       Granted permissions
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {role.permissions.map((permission) => (
+                      {visibleRolePermissions.map((permission) => (
                         <button
                           type="button"
                           key={permission.id}

@@ -16,8 +16,8 @@ import { useState, useEffect, useMemo, Fragment } from "react";
 import { AppShell } from "@/components/app-shell";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useActiveProfile } from "@/hooks/use-active-profile";
 import { useCalendarSystem } from "@/context/CalendarSystemContext";
+import { refreshAuthUserSilently } from "@/features/auth/services/auth.api";
 import { getSettingsApi, updateSettingsApi } from "@/features/settings/services/settings.api";
 import {
   listPerformanceMetricsApi,
@@ -41,7 +41,11 @@ import {
   type RoleWithPermissions,
 } from "@/features/users/services/staff.api";
 import { usePermissions } from "@/hooks/use-permissions";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import {
+  filterSupersededReportPermissions,
+  humanizePermissionKey,
+  PERMISSION,
+} from "@/lib/auth/permission-keys";
 import { calendarQueryOptions, formatCalendarValuesApi } from "@/lib/calendar/calendar.api";
 import { BackupRecoveryPanel } from "@/features/recovery";
 
@@ -336,14 +340,6 @@ function Section({
   );
 }
 
-function humanizePermissionAction(key: string): string {
-  const action = key.includes(".") ? key.slice(key.indexOf(".") + 1) : key;
-  return action
-    .split(/[._]/)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
 function humanizeDomain(domain: string): string {
   return domain.charAt(0).toUpperCase() + domain.slice(1);
 }
@@ -359,7 +355,7 @@ function mergePermissionCatalog(catalog: Permission[], roles: RoleWithPermission
       byKey.set(permission.key, permission);
     }
   }
-  return [...byKey.values()];
+  return filterSupersededReportPermissions([...byKey.values()]);
 }
 
 function RolesPermissionsPanel() {
@@ -400,6 +396,7 @@ function RolesPermissionsPanel() {
         : removeRolePermissionApi(roleId, permissionId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["roles-with-permissions"] });
+      void refreshAuthUserSilently({ force: true });
     },
     onError: (err: any) => {
       toast.error(err?.message || "Failed to update permission");
@@ -497,7 +494,7 @@ function RolesPermissionsPanel() {
                         style={{ borderColor: "var(--border)" }}
                       >
                         <td className="px-3 py-2.5 font-medium">
-                          <div>{humanizePermissionAction(perm.key)}</div>
+                          <div>{humanizePermissionKey(perm.key)}</div>
                           <div
                             className="font-mono text-[9.5px]"
                             style={{ color: "var(--text-3)" }}
@@ -556,8 +553,8 @@ function RolesPermissionsPanel() {
 
 function PerformanceMetricsPanel() {
   const queryClient = useQueryClient();
-  const [activeProfile] = useActiveProfile();
-  const isAdmin = activeProfile.role === "Admin";
+  const { can } = usePermissions();
+  const isAdmin = can(PERMISSION.SETTINGS_MANAGE);
 
   const [category, setCategory] = useState<"internal" | "client_feedback">("internal");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1025,8 +1022,8 @@ function PerformanceMetricsPanel() {
 
 function CustomFieldsPanel() {
   const queryClient = useQueryClient();
-  const [activeProfile] = useActiveProfile();
-  const isAdmin = activeProfile.role === "Admin";
+  const { can } = usePermissions();
+  const isAdmin = can(PERMISSION.SETTINGS_MANAGE);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);

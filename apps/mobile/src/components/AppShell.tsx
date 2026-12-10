@@ -25,7 +25,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppContext } from "@/context/AppContext";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useNotificationsContext } from "@/context/NotificationsContext";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import { PERMISSION, REPORT_TAB_PERMISSIONS } from "@/lib/auth/permission-keys";
 import { alpha, colors, radius } from "@/theme/tokens";
 import { AppText, BrandMark, Button, IconButton } from "@/components/ui";
 
@@ -64,7 +64,7 @@ const NAV_PERMISSIONS: Record<string, string[]> = {
   "/checkout": [PERMISSION.INVENTORY_CHECKOUT, PERMISSION.INVENTORY_CHECKIN],
   "/damage-reports": [PERMISSION.DAMAGE_REPORT],
   "/staff": [PERMISSION.USER_VIEW],
-  "/reports": ["report.view", PERMISSION.EVAL_VIEW],
+  "/reports": [...REPORT_TAB_PERMISSIONS],
   "/notification-settings": [PERMISSION.NOTIFICATION_MANAGE],
 };
 

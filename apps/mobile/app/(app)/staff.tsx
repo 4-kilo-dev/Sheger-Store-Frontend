@@ -42,7 +42,7 @@ import {
   useToggleRolePermission,
 } from "@/hooks/useOperations";
 import { usePermissions } from "@/hooks/use-permissions";
-import { PERMISSION } from "@/lib/auth/permission-keys";
+import { filterSupersededReportPermissions, PERMISSION } from "@/lib/auth/permission-keys";
 import { colors } from "@/theme/tokens";
 import type { Booking, BookingStatus, StaffMember } from "@/types/domain";
 import { useDateFormatter } from "@/context/CalendarSystemContext";
@@ -308,7 +308,7 @@ function RolesPanel({ canManage }: { canManage: boolean }) {
   const [displayName, setDisplayName] = useState("");
   const [key, setKey] = useState("");
   const roles = rolesQuery.data ?? [];
-  const permissions = permissionsQuery.data ?? [];
+  const permissions = filterSupersededReportPermissions(permissionsQuery.data ?? []);
 
   if (rolesQuery.isLoading || permissionsQuery.isLoading)
     return <LoadingState label="Loading roles..." />;
