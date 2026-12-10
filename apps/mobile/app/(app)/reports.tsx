@@ -304,7 +304,7 @@ function RevenueBookingsTab({
           <StatCard
             label="Total Screen Size"
             value={formatSqm(bookingsReport.totalScreenAreaSqm)}
-            note="sqm · all booked screens"
+            note="sqm · screen area × rented days"
             icon={Ruler}
             style={styles.statRowCard}
           />

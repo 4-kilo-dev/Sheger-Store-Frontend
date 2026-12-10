@@ -7,6 +7,7 @@ import {
   Users, Filter, AlertTriangle, Check, ShieldAlert, AlertCircle, RefreshCw, Monitor,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
+import { FilterDropdown } from "@/components/filter-dropdown";
 import { Button } from "@/components/ui/button";
 import { 
   getBookingsReportApi, 
@@ -87,6 +88,19 @@ const ALL_TABS = [
   { id: "audit_logs", label: "Audit Logs", permission: PERMISSION.REPORT_AUDIT_LOGS_VIEW },
   { id: "staff_work_sheets", label: "Staff Work Sheets", permission: PERMISSION.REPORT_STAFF_WORKSHEETS_VIEW },
 ] as const;
+
+const STATUS_FILTER_OPTIONS = [
+  { label: "Completed", value: "COMPLETED" },
+  { label: "Done", value: "DONE" },
+  { label: "Reserved", value: "RESERVED" },
+  { label: "Confirmed", value: "CONFIRMED" },
+  { label: "Assigned", value: "ASSIGNED" },
+  { label: "Preparation", value: "PREPARATION" },
+  { label: "Onsite", value: "ONSITE" },
+  { label: "Canceled", value: "CANCELED" },
+] as const;
+
+const DEFAULT_STATUS_LABELS = ["Completed", "Done"] as const;
 
 type TabId = (typeof ALL_TABS)[number]["id"];
 
@@ -206,8 +220,21 @@ function ManagementReportsPage() {
   // Filters State
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [status, setStatus] = useState("");
+  const [selectedStatusLabels, setSelectedStatusLabels] = useState<Set<string>>(
+    () => new Set(DEFAULT_STATUS_LABELS),
+  );
   const [location, setLocation] = useState("");
+
+  const status = useMemo(() => {
+    const values = STATUS_FILTER_OPTIONS.filter((opt) =>
+      selectedStatusLabels.has(opt.label),
+    ).map((opt) => opt.value);
+    return values.join(",");
+  }, [selectedStatusLabels]);
+
+  const isDefaultStatuses =
+    selectedStatusLabels.size === DEFAULT_STATUS_LABELS.length &&
+    DEFAULT_STATUS_LABELS.every((label) => selectedStatusLabels.has(label));
 
   const currentMonthRange = useMemo(() => {
     if (calendarSystem === "ethiopic") {
@@ -564,7 +591,7 @@ function ManagementReportsPage() {
   const handleClearFilters = () => {
     setStartDate("");
     setEndDate("");
-    setStatus("");
+    setSelectedStatusLabels(new Set(DEFAULT_STATUS_LABELS));
     setLocation("");
   };
 
@@ -697,25 +724,17 @@ function ManagementReportsPage() {
 
         {/* Status Filter */}
         {currentTab === "revenue_bookings" && (
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="rounded border bg-[var(--surface-2)] px-2.5 py-1 text-[11px] outline-none cursor-pointer hover:border-zinc-500 transition"
-            style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
-          >
-            <option value="">Completed &amp; Done</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="DONE">Done</option>
-            <option value="RESERVED">Reserved</option>
-            <option value="CONFIRMED">Confirmed</option>
-            <option value="ASSIGNED">Assigned</option>
-            <option value="PREPARATION">Preparation</option>
-            <option value="ONSITE">Onsite</option>
-            <option value="CANCELED">Canceled</option>
-          </select>
+          <FilterDropdown
+            label="Status"
+            options={STATUS_FILTER_OPTIONS.map((opt) => opt.label)}
+            selected={selectedStatusLabels}
+            onChange={(next) =>
+              setSelectedStatusLabels(next.size === 0 ? new Set(DEFAULT_STATUS_LABELS) : next)
+            }
+          />
         )}
 
-        {(startDate || endDate || location || status) && (
+        {(startDate || endDate || location || !isDefaultStatuses) && (
           <button
             onClick={handleClearFilters}
             className="text-[11px] font-bold hover:underline cursor-pointer ml-auto"
@@ -853,7 +872,7 @@ function ManagementReportsPage() {
                   {loadingBookings ? "..." : `${(bookingsReport?.totalScreenAreaSqm ?? 0).toLocaleString()} sqm`}
                 </div>
                 <div className="mt-1 text-[11px]" style={{ color: "var(--text-3)" }}>
-                  Sum of screen area for matching bookings
+                  Sum of screen area × rented days for matching bookings
                 </div>
               </div>
 
