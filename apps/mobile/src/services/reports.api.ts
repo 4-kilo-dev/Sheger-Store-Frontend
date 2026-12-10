@@ -127,14 +127,26 @@ export interface UpcomingBookingReportRecord {
   assignedCrewCount: number;
 }
 
+export interface FreelancerWorkloadBookingDetail {
+  bookingId: string;
+  bookingCode: string;
+  eventDate: string;
+  eventLocation: string | null;
+  rentedDays: number;
+  rawSqm: number;
+  totalSqm: number;
+}
+
 export interface FreelancerWorkloadRow {
   userId: string;
   name: string;
   email: string | null;
   isFreelancer: boolean;
   bookingsCount: number;
+  totalDays?: number;
   /** Rounded to 2 decimals by the backend */
   sqmCovered: number;
+  bookings?: FreelancerWorkloadBookingDetail[];
 }
 
 export interface DriverTripsReportRow {

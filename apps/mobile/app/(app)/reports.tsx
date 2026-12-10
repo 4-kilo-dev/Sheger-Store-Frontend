@@ -3,6 +3,8 @@ import {
   Banknote,
   BarChart3,
   CalendarCheck,
+  ChevronDown,
+  ChevronRight,
   Download,
   Gauge,
   PieChart,
@@ -10,8 +12,10 @@ import {
   Truck,
   Users,
 } from "lucide-react-native";
+import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { to } from "@/utils/routes";
 import { useQuery } from "@tanstack/react-query";
 import {
   AppText,
@@ -207,7 +211,7 @@ export default function ReportsScreen() {
               <AppText variant="small" color={colors.text2}>
                 Status
               </AppText>
-              <Input value={status} onChangeText={setStatus} placeholder="e.g. CONFIRMED" />
+              <Input value={status} onChangeText={setStatus} placeholder="Completed & Done (or e.g. CANCELED)" />
             </View>
             <View style={{ flex: 1 }}>
               <AppText variant="small" color={colors.text2}>
@@ -769,6 +773,15 @@ function StaffWorkSheetsTab({
   >;
 }) {
   const { formatDate } = useDateFormatter();
+  const [expandedUserIds, setExpandedUserIds] = useState<Set<string>>(() => new Set());
+  const toggleExpanded = (userId: string) => {
+    setExpandedUserIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  };
   const sheetStartDateObject = sheetStartDate ? new Date(sheetStartDate) : undefined;
   const sheetEndDateObject = sheetEndDate ? new Date(sheetEndDate) : undefined;
   const freelancers = freelancerQuery.data || [];
@@ -782,8 +795,8 @@ function StaffWorkSheetsTab({
     <View style={{ gap: 12 }}>
       <Section title="Staff & Freelancer Workload Period" icon={Users}>
         <AppText variant="small" color={colors.text2}>
-          DONE bookings only. Each assigned staff or freelancer receives the full booking square
-          meters. Changing dates reloads automatically.
+          COMPLETED &amp; DONE bookings only. Each assigned staff or freelancer is credited with the
+          booking&apos;s screen square meters × rented days. Changing dates reloads automatically.
         </AppText>
         <View style={styles.filterRow}>
           <View style={{ flex: 1 }}>
@@ -819,20 +832,74 @@ function StaffWorkSheetsTab({
         ) : freelancers.length === 0 ? (
           <AppText variant="subtitle">No crew DONE assignments found for this period.</AppText>
         ) : (
-          freelancers.map((row) => (
-            <View key={row.userId} style={styles.lineTop}>
-              <View style={{ flex: 1 }}>
-                <AppText style={{ fontWeight: "800" }}>{row.name}</AppText>
-                <AppText variant="small" color={colors.text2}>
-                  {row.isFreelancer ? "Freelancer" : "Staff"}
-                  {row.email ? ` · ${row.email}` : ""}
-                </AppText>
+          freelancers.map((row) => {
+            const isExpanded = expandedUserIds.has(row.userId);
+            const breakdown = row.bookings || [];
+            return (
+              <View key={row.userId} style={{ gap: 6 }}>
+                <Pressable
+                  onPress={() => toggleExpanded(row.userId)}
+                  style={styles.lineTop}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Toggle breakdown for ${row.name}`}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                    {isExpanded ? (
+                      <ChevronDown size={16} color={colors.text2} />
+                    ) : (
+                      <ChevronRight size={16} color={colors.text2} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <AppText style={{ fontWeight: "800" }}>{row.name}</AppText>
+                      <AppText variant="small" color={colors.text2}>
+                        {row.isFreelancer ? "Freelancer" : "Staff"}
+                        {row.email ? ` · ${row.email}` : ""}
+                      </AppText>
+                    </View>
+                  </View>
+                  <AppText variant="data">
+                    {row.bookingsCount} jobs · {row.sqmCovered} sqm
+                  </AppText>
+                </Pressable>
+                {isExpanded ? (
+                  <View style={{ paddingLeft: 22, gap: 6 }}>
+                    {breakdown.length === 0 ? (
+                      <AppText variant="small" color={colors.text3}>
+                        No per-booking breakdown available.
+                      </AppText>
+                    ) : (
+                      breakdown.map((b) => (
+                        <Pressable
+                          key={b.bookingId}
+                          onPress={() => router.push(to(`/bookings/${b.bookingCode || b.bookingId}`))}
+                          style={{
+                            borderLeftWidth: 2,
+                            borderLeftColor: colors.border,
+                            paddingLeft: 10,
+                            paddingVertical: 2,
+                          }}
+                        >
+                          <View style={styles.lineTop}>
+                            <AppText variant="data" color={colors.accent} style={{ fontWeight: "800" }}>
+                              {b.bookingCode || b.bookingId}
+                            </AppText>
+                            <AppText variant="data" color={colors.accent}>
+                              {b.rawSqm} × {b.rentedDays} = {b.totalSqm} sqm
+                            </AppText>
+                          </View>
+                          <AppText variant="small" color={colors.text3}>
+                            {b.eventDate ? formatDate(b.eventDate) : "—"}
+                            {b.eventLocation ? ` · ${b.eventLocation}` : ""} · {b.rentedDays}d (raw{" "}
+                            {b.rawSqm} sqm)
+                          </AppText>
+                        </Pressable>
+                      ))
+                    )}
+                  </View>
+                ) : null}
               </View>
-              <AppText variant="data">
-                {row.bookingsCount} jobs · {row.sqmCovered} sqm
-              </AppText>
-            </View>
-          ))
+            );
+          })
         )}
       </Section>
 

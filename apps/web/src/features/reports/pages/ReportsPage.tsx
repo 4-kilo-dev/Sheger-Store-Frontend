@@ -1,9 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { 
-  Banknote, CalendarCheck, Download, Gauge, TrendingUp, BarChart3, 
+  Banknote, CalendarCheck, ChevronDown, ChevronRight, Download, Gauge, TrendingUp, BarChart3, 
   Users, Filter, AlertTriangle, Check, ShieldAlert, AlertCircle, RefreshCw, Monitor,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
@@ -340,6 +340,16 @@ function ManagementReportsPage() {
   // Staff Work Sheets — freelancer pay metrics (auto-load + refetch on date change)
   const [sheetStartDate, setSheetStartDate] = useState("");
   const [sheetEndDate, setSheetEndDate] = useState("");
+  const [expandedCrewIds, setExpandedCrewIds] = useState<Set<string>>(() => new Set());
+
+  const toggleCrewExpanded = (userId: string) => {
+    setExpandedCrewIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  };
 
   const {
     data: freelancerWorkload = [],
@@ -693,11 +703,15 @@ function ManagementReportsPage() {
             className="rounded border bg-[var(--surface-2)] px-2.5 py-1 text-[11px] outline-none cursor-pointer hover:border-zinc-500 transition"
             style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
           >
-            <option value="">All Statuses</option>
+            <option value="">Completed &amp; Done</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="DONE">Done</option>
             <option value="RESERVED">Reserved</option>
             <option value="CONFIRMED">Confirmed</option>
+            <option value="ASSIGNED">Assigned</option>
             <option value="PREPARATION">Preparation</option>
-            <option value="DONE">Completed</option>
+            <option value="ONSITE">Onsite</option>
+            <option value="CANCELED">Canceled</option>
           </select>
         )}
 
@@ -1349,7 +1363,7 @@ function ManagementReportsPage() {
                 <span className="text-[13px] font-bold">Staff & Freelancer Workload Period</span>
               </div>
               <p className="text-[11px] text-zinc-500">
-                DONE bookings only. Each assigned staff or freelancer receives the full booking square meters. Changing dates reloads automatically.
+                COMPLETED &amp; DONE bookings only. Each assigned staff or freelancer is credited with the booking&apos;s screen square meters × rented days. Changing dates reloads automatically.
               </p>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
                 <div className="text-[11px] font-semibold block w-full text-left" style={{ color: "var(--text-2)" }}>
@@ -1483,6 +1497,7 @@ function ManagementReportsPage() {
                   <table className="w-full text-left text-[12px]">
                     <thead>
                       <tr className="border-b" style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}>
+                        <th className="w-8 px-2 py-2.5 label-eyebrow" aria-label="Expand" />
                         <th className="px-4 py-2.5 label-eyebrow">Name</th>
                         <th className="px-4 py-2.5 label-eyebrow">Classification</th>
                         <th className="px-4 py-2.5 label-eyebrow">Role</th>
@@ -1494,31 +1509,125 @@ function ManagementReportsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {freelancerWorkload.map((row) => (
-                        <tr key={row.userId} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
-                          <td className="px-4 py-3 font-semibold">{row.name}</td>
-                          <td className="px-4 py-3">
-                            <span 
-                              className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide uppercase"
-                              style={{ 
-                                background: row.isFreelancer ? "rgba(249, 115, 22, 0.1)" : "rgba(59, 130, 246, 0.1)",
-                                color: row.isFreelancer ? "#f97316" : "#3b82f6",
-                                border: row.isFreelancer ? "1px solid rgba(249, 115, 22, 0.2)" : "1px solid rgba(59, 130, 246, 0.2)"
-                              }}
+                      {freelancerWorkload.map((row) => {
+                        const isExpanded = expandedCrewIds.has(row.userId);
+                        const breakdown = row.bookings || [];
+                        return (
+                          <Fragment key={row.userId}>
+                            <tr
+                              onClick={() => toggleCrewExpanded(row.userId)}
+                              className="border-b last:border-0 cursor-pointer transition hover:bg-[var(--surface-2)]"
+                              style={{ borderColor: "var(--border)" }}
                             >
-                              {row.isFreelancer ? "Freelancer" : "Staff"}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-[11px] text-text-2">{row.role || "—"}</td>
-                          <td className="px-4 py-3 font-mono text-[11px] text-zinc-400">{row.phone || "—"}</td>
-                          <td className="px-4 py-3 text-zinc-400 font-mono text-[11px]">{row.email || "—"}</td>
-                          <td className="px-4 py-3 text-right font-mono font-bold">{row.bookingsCount}</td>
-                          <td className="px-4 py-3 text-right font-mono font-bold">{row.totalDays}</td>
-                          <td className="px-4 py-3 text-right font-mono font-bold" style={{ color: "var(--accent)" }}>
-                            {row.sqmCovered.toLocaleString()} ㎡
-                          </td>
-                        </tr>
-                      ))}
+                              <td className="px-2 py-3 text-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleCrewExpanded(row.userId);
+                                  }}
+                                  aria-expanded={isExpanded}
+                                  aria-label={`Toggle event breakdown for ${row.name}`}
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--surface)]"
+                                  style={{ color: "var(--text-2)" }}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </td>
+                              <td className="px-4 py-3 font-semibold">{row.name}</td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide uppercase"
+                                  style={{
+                                    background: row.isFreelancer ? "rgba(249, 115, 22, 0.1)" : "rgba(59, 130, 246, 0.1)",
+                                    color: row.isFreelancer ? "#f97316" : "#3b82f6",
+                                    border: row.isFreelancer ? "1px solid rgba(249, 115, 22, 0.2)" : "1px solid rgba(59, 130, 246, 0.2)",
+                                  }}
+                                >
+                                  {row.isFreelancer ? "Freelancer" : "Staff"}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-[11px] text-text-2">{row.role || "—"}</td>
+                              <td className="px-4 py-3 font-mono text-[11px] text-zinc-400">{row.phone || "—"}</td>
+                              <td className="px-4 py-3 text-zinc-400 font-mono text-[11px]">{row.email || "—"}</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold">{row.bookingsCount}</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold">{row.totalDays}</td>
+                              <td className="px-4 py-3 text-right font-mono font-bold" style={{ color: "var(--accent)" }}>
+                                {row.sqmCovered.toLocaleString()} ㎡
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr
+                                className="border-b"
+                                style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}
+                              >
+                                <td colSpan={9} className="px-4 py-3 pl-10">
+                                  {breakdown.length === 0 ? (
+                                    <div className="text-[11px]" style={{ color: "var(--text-3)" }}>
+                                      No per-booking breakdown available.
+                                    </div>
+                                  ) : (
+                                    <div className="overflow-x-auto rounded border" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
+                                      <table className="w-full text-left text-[11px]">
+                                        <thead>
+                                          <tr className="border-b" style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}>
+                                            <th className="px-3 py-2 label-eyebrow">Booking</th>
+                                            <th className="px-3 py-2 label-eyebrow">Event Date</th>
+                                            <th className="px-3 py-2 label-eyebrow">Venue</th>
+                                            <th className="px-3 py-2 label-eyebrow text-right">Days</th>
+                                            <th className="px-3 py-2 label-eyebrow text-right">Raw Area</th>
+                                            <th className="px-3 py-2 label-eyebrow text-right">Area × Days</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {breakdown.map((b) => (
+                                            <tr
+                                              key={b.bookingId}
+                                              className="border-b last:border-0"
+                                              style={{ borderColor: "var(--border)" }}
+                                            >
+                                              <td className="px-3 py-2 font-mono font-bold">
+                                                <Link
+                                                  to="/bookings/$code"
+                                                  params={{ code: b.bookingCode || b.bookingId }}
+                                                  className="hover:underline"
+                                                  style={{ color: "var(--accent)" }}
+                                                  onClick={(e) => e.stopPropagation()}
+                                                >
+                                                  {b.bookingCode || b.bookingId}
+                                                </Link>
+                                              </td>
+                                              <td className="px-3 py-2 font-mono" style={{ color: "var(--text-2)" }}>
+                                                {b.eventDate ? formatDate(b.eventDate) : "—"}
+                                              </td>
+                                              <td className="px-3 py-2" style={{ color: "var(--text-2)" }}>
+                                                {b.eventLocation || "—"}
+                                              </td>
+                                              <td className="px-3 py-2 text-right font-mono font-semibold">
+                                                {b.rentedDays}
+                                              </td>
+                                              <td className="px-3 py-2 text-right font-mono" style={{ color: "var(--text-2)" }}>
+                                                {b.rawSqm.toLocaleString()} ㎡
+                                              </td>
+                                              <td className="px-3 py-2 text-right font-mono font-bold" style={{ color: "var(--accent)" }}>
+                                                {b.rawSqm.toLocaleString()} × {b.rentedDays} = {b.totalSqm.toLocaleString()} ㎡
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

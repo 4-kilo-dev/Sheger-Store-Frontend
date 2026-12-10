@@ -330,6 +330,16 @@ export async function getUpcomingBookingsReportApi(days = 7): Promise<UpcomingBo
   }));
 }
 
+export interface FreelancerWorkloadBookingDetail {
+  bookingId: string;
+  bookingCode: string;
+  eventDate: string;
+  eventLocation: string | null;
+  rentedDays: number;
+  rawSqm: number;
+  totalSqm: number;
+}
+
 export interface FreelancerWorkloadRow {
   userId: string;
   name: string;
@@ -341,6 +351,7 @@ export interface FreelancerWorkloadRow {
   totalDays: number;
   /** Rounded to 2 decimals by the backend */
   sqmCovered: number;
+  bookings?: FreelancerWorkloadBookingDetail[];
 }
 
 export async function getFreelancerWorkloadReportApi(filters: {
