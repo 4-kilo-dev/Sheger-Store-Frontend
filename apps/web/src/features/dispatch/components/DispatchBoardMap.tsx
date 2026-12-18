@@ -21,6 +21,24 @@ import {
   secondsToHHMM,
 } from "../utils/dispatch-math";
 
+import {
+  buildPathSampler,
+  samplePathAt,
+  type Fleet3dLayerController,
+  type Fleet3dVehicleState,
+  type PathSampler,
+  type VehicleModelKind,
+} from "./fleet3dLayer";
+
+function inferVehicleModel(label: string): VehicleModelKind {
+  const low = label.toLowerCase();
+  if (low.includes("hiace") || low.includes("van 2")) return "van";
+  if (low.includes("isuzu") || low.includes("pickup") || low.includes("van 1")) {
+    return "flatbed";
+  }
+  return "box";
+}
+
 const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
 const OPENFREEMAP_LIGHT_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const ADDIS_CENTER: [number, number] = [38.7636, 9.0192];
@@ -233,7 +251,9 @@ export function DispatchBoardMap({
   const [mapError, setMapError] = useState<string | null>(null);
   const [isLight, setIsLight] = useState(() => isLightThemeActive());
   const [simPlaying, setSimPlaying] = useState(false);
+  const [simSpeed, setSimSpeed] = useState<1 | 2 | 4>(1);
   const [simTime, setSimTime] = useState<number | null>(null);
+  const fleet3dRef = useRef<Fleet3dLayerController | null>(null);
   const simMarkersRef = useRef<MapLibreMarker[]>([]);
 
   // Watch Vortex theme toggle (<html class="light"> / <html class="dark">)
@@ -271,17 +291,41 @@ export function DispatchBoardMap({
     setSimTime(simBounds ? simBounds.min : null);
   }, [simBounds?.min, simBounds?.max]);
 
-  // Smooth playback loop (~25 simulated minutes per real second)
+  // Precompute arc-length path samplers for every leg of every route (smooth motion!)
+  const routeSamplers = useMemo(() => {
+    const map = new Map<string, Array<PathSampler | null>>();
+    for (const r of routes) {
+      const legs = r.geometryPolyline
+        ? r.geometryPolyline.split("\n").filter(Boolean)
+        : [];
+      map.set(
+        r.id,
+        legs.map((leg) => buildPathSampler(decodeValhallaShape(leg))),
+      );
+    }
+    return map;
+  }, [routes]);
+
+  // Gently tilt the map to showcase 3D trucks when playback starts
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (simPlaying && map.getPitch() < 35) {
+      map.easeTo({ pitch: 48, duration: 700 });
+    }
+  }, [simPlaying, mapReady]);
+
+  // Smooth continuous playback loop (1x = 3 simulated min / real sec, super readable!)
   useEffect(() => {
     if (!simPlaying || !simBounds) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
-      const dtSec = Math.min(0.1, (now - last) / 1000);
+      const dtSec = Math.min(0.05, (now - last) / 1000);
       last = now;
       setSimTime((prev) => {
         const cur = prev ?? simBounds.min;
-        const next = cur + dtSec * 1500;
+        const next = cur + dtSec * 180 * simSpeed;
         if (next >= simBounds.max) {
           setSimPlaying(false);
           return simBounds.max;
@@ -292,34 +336,36 @@ export function DispatchBoardMap({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [simPlaying, simBounds]);
+  }, [simPlaying, simBounds, simSpeed]);
 
-  // Render moving van/truck markers along each route's polyline at simTime
+  // Update procedural 3D low-poly trucks smoothly along exact road geometry at simTime
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady) return;
-    const maplibregl = maplibreRef.current;
-    if (!maplibregl) return;
+    const ctrl = fleet3dRef.current;
+    if (!map || !mapReady || !ctrl) return;
 
+    // Remove legacy 2D sim markers if any
     simMarkersRef.current.forEach((m) => m.remove());
     simMarkersRef.current = [];
 
-    if (!simBounds || simTime === null || routes.length === 0) return;
+    if (!simBounds || simTime === null || routes.length === 0) {
+      ctrl.updateVehicles([]);
+      return;
+    }
 
     const jobById = new Map(jobs.map((j) => [j.id, j]));
-    const depotById = new Map(depots.map((d) => [d.id, d]));
-
     const getStopCoord = (
-      route: PlanRoute,
       stop: PlanRoute["stops"][number],
     ): [number, number] | null => {
       if (stop.stopType === "job" && stop.jobId) {
         const j = jobById.get(stop.jobId);
         return j ? [j.lng, j.lat] : null;
       }
-      const d = depots[0] ?? depotById.values().next().value;
+      const d = depots[0];
       return d ? [d.lng, d.lat] : null;
     };
+
+    const next3d: Fleet3dVehicleState[] = [];
 
     routes.forEach((route, idx) => {
       const stops = [...route.stops].sort((a, b) => a.sequence - b.sequence);
@@ -327,85 +373,61 @@ export function DispatchBoardMap({
 
       const first = stops[0];
       const last = stops[stops.length - 1];
-      // Only show vehicles that are active on this trip window
       if (simTime < first.arrivalTime || simTime > last.arrivalTime) return;
 
-      let pos: [number, number] | null = null;
-      let statusLabel = "Driving";
+      const samplers = routeSamplers.get(route.id) ?? [];
+      let lngLat: [number, number] | null = null;
+      let bearingRad = 0;
 
-      // Check if parked at a stop (assembly/breakdown/depot)
       for (let i = 0; i < stops.length; i += 1) {
         const st = stops[i];
+        // Parked at venue or depot
         if (simTime >= st.arrivalTime && simTime <= st.departureTime) {
-          pos = getStopCoord(route, st);
-          if (st.stopType === "job" && st.jobId) {
-            const j = jobById.get(st.jobId);
-            statusLabel = j
-              ? j.type === "delivery"
-                ? "Assembly"
-                : "Breakdown"
-              : "On site";
-          } else {
-            statusLabel = "At depot";
-          }
+          lngLat = getStopCoord(st);
+          // Keep facing the outgoing leg's direction when parked
+          const outSampler = samplers[i];
+          if (outSampler) bearingRad = samplePathAt(outSampler, 0).bearingRad;
           break;
         }
-        // Check if driving between stop i and stop i+1
+        // Smoothly cruising along arc-length parameterized road leg
         const next = stops[i + 1];
         if (next && simTime > st.departureTime && simTime < next.arrivalTime) {
           const span = Math.max(1, next.arrivalTime - st.departureTime);
           const t = Math.min(1, Math.max(0, (simTime - st.departureTime) / span));
-          const legs = route.geometryPolyline
-            ? route.geometryPolyline.split("\n").filter(Boolean)
-            : [];
-          const legCoords = legs[i] ? decodeValhallaShape(legs[i]) : [];
-          if (legCoords.length >= 2) {
-            const fIdx = t * (legCoords.length - 1);
-            const lo = Math.floor(fIdx);
-            const hi = Math.min(legCoords.length - 1, lo + 1);
-            const frac = fIdx - lo;
-            pos = [
-              legCoords[lo][0] + (legCoords[hi][0] - legCoords[lo][0]) * frac,
-              legCoords[lo][1] + (legCoords[hi][1] - legCoords[lo][1]) * frac,
-            ];
+          const legSampler = samplers[i];
+          if (legSampler) {
+            const sample = samplePathAt(legSampler, t);
+            lngLat = [sample.lng, sample.lat];
+            bearingRad = sample.bearingRad;
           } else {
-            const a = getStopCoord(route, st);
-            const b = getStopCoord(route, next);
+            const a = getStopCoord(st);
+            const b = getStopCoord(next);
             if (a && b) {
-              pos = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+              lngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+              bearingRad = Math.atan2(
+                (b[0] - a[0]) * Math.cos((lngLat[1] * Math.PI) / 180),
+                b[1] - a[1],
+              );
             }
           }
           break;
         }
       }
 
-      if (!pos) return;
-      const color = getRouteColor(idx);
-      const shortName = route.vehicleLabel
-        .replace(/\(.*\)/, "")
-        .trim()
-        .slice(0, 14);
-
-      const el = document.createElement("div");
-      el.style.cssText =
-        `display:inline-flex;align-items:center;gap:5px;padding:4px 8px 4px 5px;` +
-        `border-radius:999px;background:#09090B;border:2px solid ${color};` +
-        `color:#FAFAFA;font-family:"JetBrains Mono",monospace;font-size:10px;font-weight:700;` +
-        `box-shadow:0 0 0 4px ${color}33,0 6px 18px rgba(0,0,0,0.55);white-space:nowrap;pointer-events:auto;`;
-      el.innerHTML =
-        `<span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:${color};color:#09090B;">` +
-        `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">` +
-        `<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/>` +
-        `<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>` +
-        `<circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg></span>` +
-        `<span>${escapeHtml(shortName)} · ${escapeHtml(statusLabel)}</span>`;
-
-      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
-        .setLngLat(pos)
-        .addTo(map);
-      simMarkersRef.current.push(marker);
+      if (!lngLat) return;
+      next3d.push({
+        id: route.id,
+        label: route.vehicleLabel,
+        kind: inferVehicleModel(route.vehicleLabel),
+        color: getRouteColor(idx),
+        lng: lngLat[0],
+        lat: lngLat[1],
+        bearingRad,
+      });
     });
-  }, [mapReady, routes, jobs, depots, simBounds, simTime]);
+
+    ctrl.updateVehicles(next3d);
+  }, [mapReady, routes, routeSamplers, jobs, depots, simBounds, simTime]);
 
   const markersRef = useRef<MapLibreMarker[]>([]);
   const pickMarkerRef = useRef<MapLibreMarker | null>(null);
@@ -439,13 +461,24 @@ export function DispatchBoardMap({
 
         map.addControl(new maplibregl.NavigationControl(), "top-right");
 
-        map.on("load", () => {
+        map.on("load", async () => {
           if (cancelled) return;
           setMapError(null);
           if (!isLightThemeActive()) {
             boostDarkMapLabels(map);
           }
           ensureGeoJsonLayers(map);
+          try {
+            const { createFleet3dLayer } = await import("./fleet3dLayer");
+            if (cancelled) return;
+            const ctrl = createFleet3dLayer(map);
+            fleet3dRef.current = ctrl;
+            if (!map.getLayer(ctrl.layer.id)) {
+              map.addLayer(ctrl.layer);
+            }
+          } catch {
+            // Non-fatal: 2D routes & pins remain fully usable if WebGL 3D layer fails
+          }
           setMapReady(true);
         });
 
@@ -521,11 +554,15 @@ export function DispatchBoardMap({
     appliedThemeRef.current = isLight;
 
     setMapReady(false);
-    map.once("style.load", () => {
+    map.once("style.load", async () => {
       if (!isLight) {
         boostDarkMapLabels(map);
       }
       ensureGeoJsonLayers(map);
+      const ctrl = fleet3dRef.current;
+      if (ctrl && !map.getLayer(ctrl.layer.id)) {
+        map.addLayer(ctrl.layer);
+      }
       setMapReady(true);
     });
     map.setStyle(isLight ? OPENFREEMAP_LIGHT_STYLE : OPENFREEMAP_DARK_STYLE);
@@ -967,6 +1004,23 @@ export function DispatchBoardMap({
             }}
             className="h-1.5 flex-1 cursor-pointer accent-[#FDE047]"
           />
+          <button
+            type="button"
+            onClick={() =>
+              setSimSpeed((s) => (s === 1 ? 2 : s === 2 ? 4 : 1))
+            }
+            className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold transition"
+            style={{
+              fontFamily: '"JetBrains Mono", monospace',
+              borderColor: isLight
+                ? "rgba(24, 24, 27, 0.2)"
+                : "rgba(255, 255, 255, 0.2)",
+              color: isLight ? "#18181B" : "#E4E4E7",
+            }}
+            title="Playback speed"
+          >
+            {simSpeed}×
+          </button>
           <span
             className="w-11 shrink-0 text-right text-[11px] font-bold"
             style={{
