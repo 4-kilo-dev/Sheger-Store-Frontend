@@ -315,7 +315,9 @@ export function DispatchBoardMap({
     }
   }, [simPlaying, mapReady]);
 
-  // Smooth continuous playback loop (1x = 3 simulated min / real sec, super readable!)
+  // Smooth smart-paced playback loop:
+  //  - Cruises smoothly along roads (1× = ~60 sim sec / real sec -> ~6-10s per road leg!)
+  //  - Gently fast-forwards when ALL trucks are parked waiting on Assembly/Breakdown
   useEffect(() => {
     if (!simPlaying || !simBounds) return;
     let raf = 0;
@@ -325,7 +327,17 @@ export function DispatchBoardMap({
       last = now;
       setSimTime((prev) => {
         const cur = prev ?? simBounds.min;
-        const next = cur + dtSec * 180 * simSpeed;
+        const anyDriving = routes.some((r) => {
+          const sorted = [...r.stops].sort((a, b) => a.sequence - b.sequence);
+          for (let i = 0; i < sorted.length - 1; i += 1) {
+            if (cur >= sorted[i].departureTime && cur < sorted[i + 1].arrivalTime) {
+              return true;
+            }
+          }
+          return false;
+        });
+        const rate = anyDriving ? 65 * simSpeed : 900 * simSpeed;
+        const next = cur + dtSec * rate;
         if (next >= simBounds.max) {
           setSimPlaying(false);
           return simBounds.max;
@@ -336,7 +348,7 @@ export function DispatchBoardMap({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [simPlaying, simBounds, simSpeed]);
+  }, [simPlaying, simBounds, simSpeed, routes]);
 
   // Update procedural 3D low-poly trucks smoothly along exact road geometry at simTime
   useEffect(() => {
@@ -366,14 +378,19 @@ export function DispatchBoardMap({
     };
 
     const next3d: Fleet3dVehicleState[] = [];
+    const seenVehicles = new Set<string>();
 
+    // Prefer whichever trip is currently active for a given vehicleId; if between
+    // Trip 1 & Trip 2, keep the truck parked cleanly at the depot (never disappear!).
     routes.forEach((route, idx) => {
       const stops = [...route.stops].sort((a, b) => a.sequence - b.sequence);
       if (stops.length === 0) return;
 
       const first = stops[0];
       const last = stops[stops.length - 1];
-      if (simTime < first.arrivalTime || simTime > last.arrivalTime) return;
+      const isActive = simTime >= first.arrivalTime && simTime <= last.arrivalTime;
+      if (!isActive) return;
+      seenVehicles.add(route.vehicleId);
 
       const samplers = routeSamplers.get(route.id) ?? [];
       let lngLat: [number, number] | null = null;
@@ -384,7 +401,6 @@ export function DispatchBoardMap({
         // Parked at venue or depot
         if (simTime >= st.arrivalTime && simTime <= st.departureTime) {
           lngLat = getStopCoord(st);
-          // Keep facing the outgoing leg's direction when parked
           const outSampler = samplers[i];
           if (outSampler) bearingRad = samplePathAt(outSampler, 0).bearingRad;
           break;
@@ -416,7 +432,7 @@ export function DispatchBoardMap({
 
       if (!lngLat) return;
       next3d.push({
-        id: route.id,
+        id: route.vehicleId,
         label: route.vehicleLabel,
         kind: inferVehicleModel(route.vehicleLabel),
         color: getRouteColor(idx),
@@ -425,6 +441,24 @@ export function DispatchBoardMap({
         bearingRad,
       });
     });
+
+    // Keep idle vehicles (between waves or finished for the day) parked visibly at depot
+    const d0 = depots[0];
+    if (d0) {
+      routes.forEach((route, idx) => {
+        if (seenVehicles.has(route.vehicleId)) return;
+        seenVehicles.add(route.vehicleId);
+        next3d.push({
+          id: route.vehicleId,
+          label: route.vehicleLabel,
+          kind: inferVehicleModel(route.vehicleLabel),
+          color: getRouteColor(idx),
+          lng: d0.lng,
+          lat: d0.lat,
+          bearingRad: 0,
+        });
+      });
+    }
 
     ctrl.updateVehicles(next3d);
   }, [mapReady, routes, routeSamplers, jobs, depots, simBounds, simTime]);
