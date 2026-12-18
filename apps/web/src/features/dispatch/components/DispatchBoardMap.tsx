@@ -884,7 +884,7 @@ export function DispatchBoardMap({
       {/* Animated fleet playback scrubber */}
       {simBounds && simTime !== null && (
         <div
-          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-3 py-1.5 shadow-xl backdrop-blur-md"
+          className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-3 py-1.5 shadow-xl backdrop-blur-md"
           style={{
             background: "rgba(24, 24, 27, 0.94)",
             borderColor: "rgba(253, 224, 71, 0.35)",
@@ -928,32 +928,34 @@ export function DispatchBoardMap({
         </div>
       )}
 
-      {/* Map legend */}
-      <div
-        className="pointer-events-none absolute bottom-3 left-3 z-10 hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
-        style={{
-          background: "rgba(24, 24, 27, 0.88)",
-          borderColor: "rgba(63, 63, 70, 0.75)",
-          color: "#E4E4E7",
-        }}
-      >
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#FDE047] ring-1 ring-[#09090B]" />
-          Depot
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#3E93DE]" />
-          Delivery
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-[#E8A030]" />
-          Pickup
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-3 rounded-[2px] border border-dashed border-[#EF4444] bg-[#EF4444]/30" />
-          Closure
-        </span>
-      </div>
+      {/* Map legend (hidden while active mode banner occupies top-left) */}
+      {mode === "view" && (
+        <div
+          className="pointer-events-none absolute left-3 top-3 z-10 hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
+          style={{
+            background: "rgba(24, 24, 27, 0.88)",
+            borderColor: "rgba(63, 63, 70, 0.75)",
+            color: "#E4E4E7",
+          }}
+        >
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#FDE047] ring-1 ring-[#09090B]" />
+            Depot
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#3E93DE]" />
+            Delivery
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#E8A030]" />
+            Pickup
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-3 rounded-[2px] border border-dashed border-[#EF4444] bg-[#EF4444]/30" />
+            Closure
+          </span>
+        </div>
+      )}
 
       {mapError && (
         <div
