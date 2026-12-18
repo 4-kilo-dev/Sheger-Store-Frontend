@@ -21,8 +21,7 @@ import {
   secondsToHHMM,
 } from "../utils/dispatch-math";
 
-const OPENFREEMAP_STYLE =
-  "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
 const ADDIS_CENTER: [number, number] = [38.7636, 9.0192];
 
 const ROUTES_SOURCE_ID = "vortex-dispatch-routes";
@@ -454,21 +453,35 @@ export function DispatchBoardMap({
         });
 
         mapRef.current = map;
-      } catch {
+
+        const ro = new ResizeObserver(() => {
+          map.resize();
+        });
+        ro.observe(containerRef.current);
+        (map as unknown as { __ro?: ResizeObserver }).__ro = ro;
+      } catch (err) {
         if (!cancelled) {
-          setMapError("Interactive map failed to initialize in this browser.");
+          setMapError(
+            err instanceof Error
+              ? `Map init error: ${err.message}`
+              : "Interactive map failed to initialize in this browser.",
+          );
         }
       }
     })();
 
     return () => {
       cancelled = true;
+      const m = mapRef.current as unknown as { __ro?: ResizeObserver } | null;
+      m?.__ro?.disconnect();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       draftMarkersRef.current.forEach((m) => m.remove());
       draftMarkersRef.current = [];
       pickMarkerRef.current?.remove();
       pickMarkerRef.current = null;
+      simMarkersRef.current.forEach((m) => m.remove());
+      simMarkersRef.current = [];
       mapRef.current?.remove();
       mapRef.current = null;
     };
