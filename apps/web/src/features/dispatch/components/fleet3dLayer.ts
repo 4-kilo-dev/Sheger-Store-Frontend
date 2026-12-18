@@ -278,10 +278,10 @@ export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
       if (!renderer || vehiclesState.length === 0) return;
 
       const mapZoom = map.getZoom();
-      // Keep low-poly trucks clearly visible & proportional from neighborhood to city zoom
+      // Keep low-poly trucks bold & unmistakable from neighborhood to city zoom
       const visualScaleFactor = Math.max(
-        14,
-        Math.min(180, 52 * Math.pow(2, 12.2 - mapZoom)),
+        30,
+        Math.min(360, 115 * Math.pow(2, 12.2 - mapZoom)),
       );
 
       const activeIds = new Set(vehiclesState.map((v) => v.id));

@@ -299,6 +299,7 @@ export function DispatchPage() {
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1.0);
   const [activeTab, setActiveTab] = useState<TabId>("dispatch");
   const [planResult, setPlanResult] = useState<OptimizePlanResponse | null>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [mapMode, setMapMode] = useState<MapMode>("view");
   const [highlightedJobId, setHighlightedJobId] = useState<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
@@ -335,6 +336,7 @@ export function DispatchPage() {
   const handleDateChange = (nextDate: string) => {
     setServiceDate(nextDate);
     setPlanResult(null);
+    setSelectedRouteId(null);
     navigate({
       to: "/dispatch",
       search: { date: nextDate },
@@ -390,6 +392,19 @@ export function DispatchPage() {
   const jobs = jobsQuery.data ?? [];
   const roadAlerts = alertsQuery.data ?? [];
   const routes = planResult?.routes ?? [];
+  const selectedRoute = selectedRouteId
+    ? routes.find((r) => r.id === selectedRouteId) ?? null
+    : null;
+  const visibleRoutes = selectedRoute ? [selectedRoute] : routes;
+  const visibleJobs = useMemo(() => {
+    if (!selectedRoute) return jobs;
+    const ids = new Set(
+      selectedRoute.stops
+        .filter((s) => s.stopType === "job" && s.jobId)
+        .map((s) => s.jobId as string),
+    );
+    return jobs.filter((j) => ids.has(j.id));
+  }, [selectedRoute, jobs]);
   const unassigned = planResult?.unassigned ?? [];
 
   const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
@@ -407,6 +422,7 @@ export function DispatchPage() {
     mutationFn: optimizePlan,
     onSuccess: (data) => {
       setPlanResult(data);
+      setSelectedRouteId(null);
       queryClient.invalidateQueries({ queryKey: ["dispatch-jobs", serviceDate] });
       toast.success(`Optimized ${data.routes.length} route${data.routes.length === 1 ? "" : "s"}`, {
         description:
@@ -775,11 +791,29 @@ export function DispatchPage() {
                 {/* Optimized Route Cards */}
                 {routes.length > 0 ? (
                   <div className="space-y-2.5">
-                    <div className="label-eyebrow text-[10px] px-0.5">
-                      Vehicle Routes ({routes.length})
+                    <div className="flex items-center justify-between px-0.5">
+                      <div className="label-eyebrow text-[10px]">
+                        Vehicle Routes ({routes.length})
+                      </div>
+                      {selectedRouteId && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRouteId(null)}
+                          className="rounded px-2 py-0.5 text-[10px] font-semibold transition"
+                          style={{
+                            background: "rgba(253, 224, 71, 0.16)",
+                            color: "var(--primary)",
+                            border: "1px solid rgba(253, 224, 71, 0.35)",
+                          }}
+                        >
+                          Show all routes
+                        </button>
+                      )}
                     </div>
                     {routes.map((route, rIdx) => {
                       const color = getRouteColor(rIdx);
+                      const isSelected = selectedRouteId === route.id;
+                      const isDimmed = selectedRouteId !== null && !isSelected;
                       const vehicle = vehicleById.get(route.vehicleId);
                       const peak = computePeakLoad(route.stops, jobById);
                       const maxCases = vehicle?.capacityCases ?? 0;
@@ -797,12 +831,26 @@ export function DispatchPage() {
                       return (
                         <div
                           key={route.id}
-                          className="rounded-lg border overflow-hidden"
-                          style={{ background: "var(--background)", borderColor: "var(--border)" }}
+                          className="rounded-lg border overflow-hidden transition-all"
+                          style={{
+                            background: "var(--background)",
+                            borderColor: isSelected ? color : "var(--border)",
+                            boxShadow: isSelected ? `0 0 0 1px ${color}` : undefined,
+                            opacity: isDimmed ? 0.5 : 1,
+                          }}
                         >
-                          {/* Route header */}
-                          <div
-                            className="flex items-center justify-between gap-2 px-3 py-2 border-b"
+                          {/* Clickable route header to isolate/focus this trip on the map */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedRouteId((cur) => (cur === route.id ? null : route.id))
+                            }
+                            title={
+                              isSelected
+                                ? "Click to show all routes"
+                                : "Click to focus only this route on the map"
+                            }
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 border-b text-left transition hover:brightness-110 cursor-pointer"
                             style={{ borderColor: "var(--border)", background: "var(--surface)" }}
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -824,13 +872,13 @@ export function DispatchPage() {
                             <span
                               className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase"
                               style={{
-                                background: "var(--surface-2)",
-                                color: "var(--text-2)",
+                                background: isSelected ? color : "var(--surface-2)",
+                                color: isSelected ? "#09090B" : "var(--text-2)",
                               }}
                             >
-                              {vehicle?.profile ?? "auto"}
+                              {isSelected ? "Focused" : vehicle?.profile ?? "auto"}
                             </span>
-                          </div>
+                          </button>
 
                           {/* Peak On-Board Load Bars */}
                           <div
@@ -1576,8 +1624,8 @@ export function DispatchPage() {
         <section className="relative flex-1 min-h-[420px] lg:min-h-0 p-2.5 lg:p-3" style={{ background: "var(--background)" }}>
           <DispatchBoardMap
             depots={depots}
-            jobs={jobs}
-            routes={routes}
+            jobs={visibleJobs}
+            routes={visibleRoutes}
             roadAlerts={roadAlerts}
             mode={mapMode}
             pickedPin={
