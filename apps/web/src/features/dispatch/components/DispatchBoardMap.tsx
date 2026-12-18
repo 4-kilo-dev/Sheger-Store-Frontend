@@ -402,10 +402,13 @@ export function DispatchBoardMap({
 
         map.on("load", () => {
           if (cancelled) return;
+          setMapError(null);
           // Boost dark-mode label contrast so Addis street & place names read crisply
           const layers = map.getStyle()?.layers ?? [];
           for (const layer of layers) {
             if (layer.type === "symbol") {
+              const layout = layer.layout as Record<string, unknown> | undefined;
+              if (!layout || !("text-field" in layout)) continue;
               try {
                 const isPlace = /place|city|town|suburb|quarter|neighbour|poi/i.test(
                   layer.id,
@@ -437,8 +440,15 @@ export function DispatchBoardMap({
           }
         });
 
-        map.on("error", () => {
-          if (!cancelled) {
+        map.on("error", (ev: unknown) => {
+          if (cancelled) return;
+          // Ignore non-fatal tile/glyph/style-property warnings once the map style loads
+          if (map.isStyleLoaded()) return;
+          const errMsg =
+            ev && typeof ev === "object" && "error" in ev && ev.error instanceof Error
+              ? ev.error.message
+              : "";
+          if (/Failed to fetch|NetworkError|style\.json/i.test(errMsg)) {
             setMapError("Map tiles temporarily unreachable.");
           }
         });
