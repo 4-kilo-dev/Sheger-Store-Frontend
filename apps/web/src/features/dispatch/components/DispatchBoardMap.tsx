@@ -1,0 +1,718 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+  GeoJSONSource,
+  Map as MapLibreMap,
+  MapMouseEvent,
+  Marker as MapLibreMarker,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import type {
+  Depot,
+  Job,
+  PlanRoute,
+  RoadAlert,
+} from "../services/dispatch-board.api";
+import {
+  decodeValhallaShape,
+  draftPointsToPolygon,
+  escapeHtml,
+  getRouteColor,
+  secondsToHHMM,
+} from "../utils/dispatch-math";
+
+const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const ADDIS_CENTER: [number, number] = [38.7636, 9.0192];
+
+const ROUTES_SOURCE_ID = "vortex-dispatch-routes";
+const ROUTES_CASING_LAYER_ID = "vortex-dispatch-routes-casing";
+const ROUTES_LINE_LAYER_ID = "vortex-dispatch-routes-line";
+
+const ALERTS_SOURCE_ID = "vortex-dispatch-alerts";
+const ALERTS_FILL_LAYER_ID = "vortex-dispatch-alerts-fill";
+const ALERTS_LINE_LAYER_ID = "vortex-dispatch-alerts-line";
+
+const DRAFT_SOURCE_ID = "vortex-dispatch-closure-draft";
+const DRAFT_FILL_LAYER_ID = "vortex-dispatch-closure-draft-fill";
+const DRAFT_LINE_LAYER_ID = "vortex-dispatch-closure-draft-line";
+
+export type MapMode = "view" | "pick-job" | "draw-closure";
+
+export interface FocusTarget {
+  lat: number;
+  lng: number;
+  seq: number; // increment to re-trigger pan for same coords
+}
+
+interface DispatchBoardMapProps {
+  depots: Depot[];
+  jobs: Job[];
+  routes: PlanRoute[];
+  roadAlerts: RoadAlert[];
+  mode: MapMode;
+  pickedPin: { lat: number; lng: number } | null;
+  draftClosurePoints: [number, number][];
+  highlightedJobId?: string | null;
+  focusTarget?: FocusTarget | null;
+  onPickJobPin: (coords: { lat: number; lng: number }) => void;
+  onAddClosurePoint: (lngLat: [number, number]) => void;
+}
+
+type MapLibreModule = typeof import("maplibre-gl");
+
+function ensureGeoJsonLayers(map: MapLibreMap) {
+  if (!map.getSource(ROUTES_SOURCE_ID)) {
+    map.addSource(ROUTES_SOURCE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: ROUTES_CASING_LAYER_ID,
+      type: "line",
+      source: ROUTES_SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": "#09090B",
+        "line-width": 7,
+        "line-opacity": 0.78,
+      },
+    });
+    map.addLayer({
+      id: ROUTES_LINE_LAYER_ID,
+      type: "line",
+      source: ROUTES_SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 4,
+        "line-opacity": 0.96,
+      },
+    });
+  }
+
+  if (!map.getSource(ALERTS_SOURCE_ID)) {
+    map.addSource(ALERTS_SOURCE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: ALERTS_FILL_LAYER_ID,
+      type: "fill",
+      source: ALERTS_SOURCE_ID,
+      paint: {
+        "fill-color": "#EF4444",
+        "fill-opacity": 0.22,
+      },
+    });
+    map.addLayer({
+      id: ALERTS_LINE_LAYER_ID,
+      type: "line",
+      source: ALERTS_SOURCE_ID,
+      paint: {
+        "line-color": "#EF4444",
+        "line-width": 2.5,
+        "line-dasharray": [2, 1.5],
+      },
+    });
+  }
+
+  if (!map.getSource(DRAFT_SOURCE_ID)) {
+    map.addSource(DRAFT_SOURCE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: DRAFT_FILL_LAYER_ID,
+      type: "fill",
+      source: DRAFT_SOURCE_ID,
+      filter: ["==", "$type", "Polygon"],
+      paint: {
+        "fill-color": "#FDE047",
+        "fill-opacity": 0.2,
+      },
+    });
+    map.addLayer({
+      id: DRAFT_LINE_LAYER_ID,
+      type: "line",
+      source: DRAFT_SOURCE_ID,
+      paint: {
+        "line-color": "#FDE047",
+        "line-width": 2.5,
+        "line-dasharray": [2, 1.5],
+      },
+    });
+  }
+}
+
+function buildJobPopupHtml(
+  job: Job,
+  opts?: { sequence?: number; arrivalTime?: number; departureTime?: number; vehicleLabel?: string; color?: string },
+): string {
+  const isDelivery = job.type === "delivery";
+  const typeLabel = isDelivery ? "Delivery / Assembly" : "Pickup / Breakdown";
+  const durationLabel = isDelivery ? "Assembly" : "Breakdown";
+  const mins = Math.round(job.serviceDurationSec / 60);
+  const badgeColor = isDelivery ? "#3E93DE" : "#E8A030";
+  const etaRow =
+    opts?.arrivalTime != null && opts?.departureTime != null
+      ? `<div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#FAFAFA;">
+          <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:${badgeColor};color:#09090B;font-weight:700;font-size:10px;">${opts.sequence ?? "•"}</span>
+          <span>${secondsToHHMM(opts.arrivalTime)}–${secondsToHHMM(opts.departureTime)}</span>
+          ${opts.vehicleLabel ? `<span style="margin-left:auto;color:${opts.color ?? "#FDE047"};font-weight:600;font-size:10px;">${escapeHtml(opts.vehicleLabel)}</span>` : ""}
+        </div>`
+      : "";
+
+  const notesRow = job.notes
+    ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(63,63,70,0.6);font-size:11px;color:#D4D4D8;line-height:1.35;">${escapeHtml(job.notes)}</div>`
+    : "";
+
+  return `
+    <div>
+      <div style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${badgeColor};margin-bottom:2px;">
+        ${typeLabel}
+      </div>
+      <div style="font-size:13px;font-weight:700;color:#FDE047;line-height:1.25;padding-right:16px;">
+        ${escapeHtml(job.title)}
+      </div>
+      <div style="font-size:11px;color:#A1A1AA;margin-top:3px;line-height:1.3;">
+        ${escapeHtml(job.address)}
+      </div>
+      ${etaRow}
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#E4E4E7;">
+        <span style="background:rgba(39,39,42,0.9);border:1px solid rgba(63,63,70,0.7);padding:2px 6px;border-radius:5px;">${durationLabel}: ${mins} min</span>
+        <span style="background:rgba(39,39,42,0.9);border:1px solid rgba(63,63,70,0.7);padding:2px 6px;border-radius:5px;">${job.cases} cases</span>
+        <span style="background:rgba(39,39,42,0.9);border:1px solid rgba(63,63,70,0.7);padding:2px 6px;border-radius:5px;">${job.weightKg} kg</span>
+      </div>
+      ${notesRow}
+    </div>
+  `;
+}
+
+export function DispatchBoardMap({
+  depots,
+  jobs,
+  routes,
+  roadAlerts,
+  mode,
+  pickedPin,
+  draftClosurePoints,
+  highlightedJobId,
+  focusTarget,
+  onPickJobPin,
+  onAddClosurePoint,
+}: DispatchBoardMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const maplibreRef = useRef<MapLibreModule | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+
+  const markersRef = useRef<MapLibreMarker[]>([]);
+  const pickMarkerRef = useRef<MapLibreMarker | null>(null);
+  const draftMarkersRef = useRef<MapLibreMarker[]>([]);
+  const hasAutoFittedRef = useRef(false);
+
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const onPickJobPinRef = useRef(onPickJobPin);
+  onPickJobPinRef.current = onPickJobPin;
+  const onAddClosurePointRef = useRef(onAddClosurePoint);
+  onAddClosurePointRef.current = onAddClosurePoint;
+
+  // Initialize MapLibre once
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const maplibregl = await import("maplibre-gl");
+        if (cancelled || !containerRef.current) return;
+        maplibreRef.current = maplibregl;
+
+        const map = new maplibregl.Map({
+          container: containerRef.current,
+          style: OPENFREEMAP_STYLE,
+          center: ADDIS_CENTER,
+          zoom: 12,
+        });
+
+        map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+        map.on("load", () => {
+          if (cancelled) return;
+          ensureGeoJsonLayers(map);
+          setMapReady(true);
+        });
+
+        map.on("click", (e: MapMouseEvent) => {
+          const currentMode = modeRef.current;
+          const lat = Number(e.lngLat.lat.toFixed(6));
+          const lng = Number(e.lngLat.lng.toFixed(6));
+          if (currentMode === "pick-job") {
+            onPickJobPinRef.current({ lat, lng });
+          } else if (currentMode === "draw-closure") {
+            onAddClosurePointRef.current([lng, lat]);
+          }
+        });
+
+        map.on("error", () => {
+          if (!cancelled) {
+            setMapError("Map tiles temporarily unreachable.");
+          }
+        });
+
+        mapRef.current = map;
+      } catch {
+        if (!cancelled) {
+          setMapError("Interactive map failed to initialize in this browser.");
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
+      draftMarkersRef.current.forEach((m) => m.remove());
+      draftMarkersRef.current = [];
+      pickMarkerRef.current?.remove();
+      pickMarkerRef.current = null;
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Update cursor when mode changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor =
+      mode === "pick-job" || mode === "draw-closure" ? "crosshair" : "";
+  }, [mode, mapReady]);
+
+  // Render route polylines + markers (depots, assigned stop pills, unassigned jobs)
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibregl = maplibreRef.current;
+    if (!map || !maplibregl || !mapReady) return;
+
+    ensureGeoJsonLayers(map);
+
+    // 1. Update routes GeoJSON
+    const routeFeatures: Array<{
+      type: "Feature";
+      properties: { vehicleLabel: string; color: string };
+      geometry: { type: "LineString"; coordinates: [number, number][] };
+    }> = [];
+    routes.forEach((route, idx) => {
+      const color = getRouteColor(idx);
+      const legs = decodeValhallaShape(route.geometryPolyline);
+      legs.forEach((coords) => {
+        routeFeatures.push({
+          type: "Feature",
+          properties: {
+            vehicleLabel: route.vehicleLabel,
+            color,
+          },
+          geometry: {
+            type: "LineString",
+            coordinates: coords,
+          },
+        });
+      });
+    });
+
+    const routesSource = map.getSource(ROUTES_SOURCE_ID) as GeoJSONSource | undefined;
+    routesSource?.setData({
+      type: "FeatureCollection",
+      features: routeFeatures,
+    });
+
+    // 2. Rebuild DOM markers
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
+    const bounds = new maplibregl.LngLatBounds();
+    let hasBounds = false;
+    const jobById = new Map(jobs.map((j) => [j.id, j]));
+    const assignedJobIds = new Set<string>();
+
+    // Depot pins (black + yellow)
+    for (const depot of depots) {
+      const el = document.createElement("div");
+      el.style.cssText = [
+        "display:flex",
+        "align-items:center",
+        "gap:5px",
+        "background:#09090B",
+        "color:#FDE047",
+        "border:2px solid #FDE047",
+        "border-radius:999px",
+        "padding:3px 9px",
+        "font-family:'Inter',sans-serif",
+        "font-size:11px",
+        "font-weight:700",
+        "letter-spacing:0.03em",
+        "box-shadow:0 4px 14px rgba(0,0,0,0.55)",
+        "cursor:pointer",
+        "white-space:nowrap",
+      ].join(";");
+      el.innerHTML = `<span style="width:7px;height:7px;border-radius:999px;background:#FDE047;display:inline-block;"></span><span>DEPOT</span>`;
+
+      const popup = new maplibregl.Popup({
+        offset: 18,
+        className: "vortex-dispatch-popup",
+      }).setHTML(`
+        <div>
+          <div style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#FDE047;margin-bottom:2px;">Warehouse Depot</div>
+          <div style="font-size:13px;font-weight:700;color:#FAFAFA;padding-right:16px;">${escapeHtml(depot.name)}</div>
+          <div style="font-size:11px;color:#A1A1AA;margin-top:3px;">${escapeHtml(depot.address)}</div>
+          <div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:10px;color:#E4E4E7;">Hours: ${escapeHtml(depot.openTime)}–${escapeHtml(depot.closeTime)}</div>
+        </div>
+      `);
+
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+        .setLngLat([depot.lng, depot.lat])
+        .setPopup(popup)
+        .addTo(map);
+      markersRef.current.push(marker);
+      bounds.extend([depot.lng, depot.lat]);
+      hasBounds = true;
+    }
+
+    // Planned route stop pill pins
+    routes.forEach((route, rIdx) => {
+      const routeColor = getRouteColor(rIdx);
+      const sortedStops = [...route.stops].sort((a, b) => a.sequence - b.sequence);
+      let stopNum = 0;
+
+      for (const stop of sortedStops) {
+        if (stop.stopType !== "job" || !stop.jobId) continue;
+        const job = jobById.get(stop.jobId);
+        if (!job) continue;
+        stopNum += 1;
+        assignedJobIds.add(job.id);
+
+        const isDelivery = job.type === "delivery";
+        const pillBg = isDelivery ? "#3E93DE" : "#E8A030";
+        const isHighlighted = highlightedJobId === job.id;
+
+        const el = document.createElement("div");
+        el.style.cssText = [
+          "display:inline-flex",
+          "align-items:center",
+          "gap:4px",
+          `background:${pillBg}`,
+          "color:#09090B",
+          `border:2px solid ${isHighlighted ? "#FDE047" : "#09090B"}`,
+          "border-radius:999px",
+          "padding:2px 7px 2px 3px",
+          "font-family:'JetBrains Mono',monospace",
+          "font-size:10px",
+          "font-weight:700",
+          "line-height:1.15",
+          `box-shadow:${isHighlighted ? "0 0 0 3px rgba(253,224,71,0.45),0 6px 16px rgba(0,0,0,0.55)" : "0 4px 12px rgba(0,0,0,0.45)"}`,
+          "cursor:pointer",
+          "white-space:nowrap",
+          "transition:transform 0.12s ease",
+        ].join(";");
+        el.innerHTML = `<span style="display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 3px;border-radius:999px;background:#09090B;color:${routeColor};font-size:9px;font-weight:800;">${stopNum}</span><span>${secondsToHHMM(stop.arrivalTime)}–${secondsToHHMM(stop.departureTime)}</span>`;
+
+        const popup = new maplibregl.Popup({
+          offset: 18,
+          className: "vortex-dispatch-popup",
+        }).setHTML(
+          buildJobPopupHtml(job, {
+            sequence: stopNum,
+            arrivalTime: stop.arrivalTime,
+            departureTime: stop.departureTime,
+            vehicleLabel: route.vehicleLabel,
+            color: routeColor,
+          }),
+        );
+
+        const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+          .setLngLat([job.lng, job.lat])
+          .setPopup(popup)
+          .addTo(map);
+        markersRef.current.push(marker);
+        bounds.extend([job.lng, job.lat]);
+        hasBounds = true;
+      }
+    });
+
+    // Unassigned / unrouted jobs
+    for (const job of jobs) {
+      if (assignedJobIds.has(job.id)) continue;
+      const isDelivery = job.type === "delivery";
+      const accent = isDelivery ? "#3E93DE" : "#E8A030";
+      const isHighlighted = highlightedJobId === job.id;
+
+      const el = document.createElement("div");
+      el.style.cssText = [
+        "display:inline-flex",
+        "align-items:center",
+        "gap:4px",
+        "background:#18181B",
+        "color:#FAFAFA",
+        `border:2px solid ${isHighlighted ? "#FDE047" : accent}`,
+        "border-radius:999px",
+        "padding:2px 7px",
+        "font-family:'Inter',sans-serif",
+        "font-size:10px",
+        "font-weight:600",
+        "box-shadow:0 3px 10px rgba(0,0,0,0.45)",
+        "cursor:pointer",
+        "white-space:nowrap",
+        "max-width:140px",
+        "overflow:hidden",
+        "text-overflow:ellipsis",
+      ].join(";");
+      const shortTitle =
+        job.title.length > 16 ? `${job.title.slice(0, 15)}…` : job.title;
+      el.innerHTML = `<span style="width:6px;height:6px;border-radius:999px;background:${accent};flex-shrink:0;"></span><span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(shortTitle)}</span>`;
+
+      const popup = new maplibregl.Popup({
+        offset: 18,
+        className: "vortex-dispatch-popup",
+      }).setHTML(buildJobPopupHtml(job));
+
+      const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+        .setLngLat([job.lng, job.lat])
+        .setPopup(popup)
+        .addTo(map);
+      markersRef.current.push(marker);
+      bounds.extend([job.lng, job.lat]);
+      hasBounds = true;
+    }
+
+    // Include route polyline points in bounds
+    for (const f of routeFeatures) {
+      for (const coord of f.geometry.coordinates) {
+        bounds.extend(coord as [number, number]);
+        hasBounds = true;
+      }
+    }
+
+    // Auto-fit when routes arrive or on initial data load
+    if (hasBounds && (routes.length > 0 || !hasAutoFittedRef.current)) {
+      hasAutoFittedRef.current = true;
+      map.fitBounds(bounds, { padding: 64, maxZoom: 15, duration: 550 });
+    }
+  }, [depots, jobs, routes, highlightedJobId, mapReady]);
+
+  // Render active road alerts polygons
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    ensureGeoJsonLayers(map);
+
+    const activeFeatures: Array<{
+      type: "Feature";
+      properties: { id: string; label: string };
+      geometry: { type: "Polygon"; coordinates: [number, number][][] };
+    }> = roadAlerts
+      .filter((a) => a.active && a.polygon.length >= 3)
+      .map((a) => {
+        const ring = a.polygon;
+        const first = ring[0];
+        const last = ring[ring.length - 1];
+        const closed =
+          first[0] === last[0] && first[1] === last[1] ? ring : [...ring, first];
+        return {
+          type: "Feature",
+          properties: { id: a.id, label: a.label },
+          geometry: { type: "Polygon", coordinates: [closed] },
+        };
+      });
+
+    const source = map.getSource(ALERTS_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData({ type: "FeatureCollection", features: activeFeatures });
+  }, [roadAlerts, mapReady]);
+
+  // Render draft closure points & preview polygon
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibregl = maplibreRef.current;
+    if (!map || !maplibregl || !mapReady) return;
+    ensureGeoJsonLayers(map);
+
+    draftMarkersRef.current.forEach((m) => m.remove());
+    draftMarkersRef.current = [];
+
+    for (const [idx, pt] of draftClosurePoints.entries()) {
+      const el = document.createElement("div");
+      el.style.cssText = [
+        "width:16px",
+        "height:16px",
+        "border-radius:999px",
+        "background:#FDE047",
+        "color:#09090B",
+        "border:2px solid #09090B",
+        "display:flex",
+        "align-items:center",
+        "justify-content:center",
+        "font-family:'JetBrains Mono',monospace",
+        "font-size:9px",
+        "font-weight:800",
+        "box-shadow:0 2px 6px rgba(0,0,0,0.4)",
+      ].join(";");
+      el.textContent = String(idx + 1);
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+        .setLngLat(pt)
+        .addTo(map);
+      draftMarkersRef.current.push(marker);
+    }
+
+    const features: Array<
+      | {
+          type: "Feature";
+          properties: Record<string, never>;
+          geometry: { type: "Polygon"; coordinates: [number, number][][] };
+        }
+      | {
+          type: "Feature";
+          properties: Record<string, never>;
+          geometry: { type: "LineString"; coordinates: [number, number][] };
+        }
+    > = [];
+    const previewPoly = draftPointsToPolygon(draftClosurePoints);
+    if (previewPoly) {
+      features.push({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "Polygon", coordinates: [previewPoly] },
+      });
+    } else if (draftClosurePoints.length >= 2) {
+      features.push({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates: draftClosurePoints },
+      });
+    }
+
+    const source = map.getSource(DRAFT_SOURCE_ID) as GeoJSONSource | undefined;
+    source?.setData({ type: "FeatureCollection", features });
+  }, [draftClosurePoints, mapReady]);
+
+  // Purple preview marker for Pick Pin on Map
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibregl = maplibreRef.current;
+    if (!map || !maplibregl || !mapReady) return;
+
+    if (!pickedPin) {
+      pickMarkerRef.current?.remove();
+      pickMarkerRef.current = null;
+      return;
+    }
+
+    if (!pickMarkerRef.current) {
+      pickMarkerRef.current = new maplibregl.Marker({
+        color: "#6E56CF",
+        draggable: true,
+      })
+        .setLngLat([pickedPin.lng, pickedPin.lat])
+        .addTo(map);
+
+      pickMarkerRef.current.on("dragend", () => {
+        const pos = pickMarkerRef.current?.getLngLat();
+        if (!pos) return;
+        onPickJobPinRef.current({
+          lat: Number(pos.lat.toFixed(6)),
+          lng: Number(pos.lng.toFixed(6)),
+        });
+      });
+    } else {
+      pickMarkerRef.current.setLngLat([pickedPin.lng, pickedPin.lat]);
+    }
+  }, [pickedPin, mapReady]);
+
+  // Fly to focused stop when requested by sidebar
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !focusTarget) return;
+    map.easeTo({
+      center: [focusTarget.lng, focusTarget.lat],
+      zoom: Math.max(map.getZoom(), 14),
+      duration: 450,
+    });
+  }, [focusTarget, mapReady]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-xl border bg-[var(--surface)]" style={{ borderColor: "var(--border)" }}>
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* Active mode banner */}
+      {mode === "pick-job" && (
+        <div
+          className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold shadow-lg backdrop-blur-md"
+          style={{
+            background: "rgba(24, 24, 27, 0.92)",
+            borderColor: "#6E56CF",
+            color: "#FAFAFA",
+          }}
+        >
+          <span className="h-2 w-2 rounded-full bg-[#6E56CF]" />
+          Click map to place job pin (or drag purple marker)
+        </div>
+      )}
+
+      {mode === "draw-closure" && (
+        <div
+          className="pointer-events-none absolute left-3 top-3 z-10 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold shadow-lg backdrop-blur-md"
+          style={{
+            background: "rgba(24, 24, 27, 0.92)",
+            borderColor: "#EF4444",
+            color: "#FAFAFA",
+          }}
+        >
+          <span className="h-2 w-2 rounded-full bg-[#EF4444]" />
+          {draftClosurePoints.length === 0
+            ? "Click 2 points for a 30m road block, or 3+ for a polygon"
+            : draftClosurePoints.length === 1
+              ? "Click 1 more point (auto-buffered rectangle) or continue"
+              : `${draftClosurePoints.length} points placed · save closure in sidebar`}
+        </div>
+      )}
+
+      {/* Map legend */}
+      <div
+        className="pointer-events-none absolute bottom-3 left-3 z-10 hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
+        style={{
+          background: "rgba(24, 24, 27, 0.88)",
+          borderColor: "rgba(63, 63, 70, 0.75)",
+          color: "#E4E4E7",
+        }}
+      >
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-[#FDE047] ring-1 ring-[#09090B]" />
+          Depot
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-[#3E93DE]" />
+          Delivery
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-[#E8A030]" />
+          Pickup
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-2 w-3 rounded-[2px] border border-dashed border-[#EF4444] bg-[#EF4444]/30" />
+          Closure
+        </span>
+      </div>
+
+      {mapError && (
+        <div
+          className="absolute bottom-3 right-3 z-10 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium backdrop-blur-md"
+          style={{
+            background: "rgba(24, 24, 27, 0.92)",
+            borderColor: "#E8A030",
+            color: "#E8A030",
+          }}
+        >
+          {mapError}
+        </div>
+      )}
+    </div>
+  );
+}

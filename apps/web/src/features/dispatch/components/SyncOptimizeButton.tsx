@@ -1,13 +1,10 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { Loader2, Route } from "lucide-react";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSION } from "@/lib/auth/permission-keys";
-import {
-  buildDispatchUrl,
-  getAddisToday,
-  isDispatchEnabled,
-} from "@/features/dispatch/config";
+import { getAddisToday } from "@/features/dispatch/config";
 import { syncAndOptimizeDispatchApi } from "@/features/dispatch/services/dispatch.api";
 
 interface SyncOptimizeButtonProps {
@@ -21,11 +18,12 @@ export function SyncOptimizeButton({
   showDatePicker = true,
   className = "",
 }: SyncOptimizeButtonProps) {
+  const navigate = useNavigate();
   const { canAny } = usePermissions();
   const [date, setDate] = useState(initialDate || getAddisToday());
   const [isPending, setIsPending] = useState(false);
 
-  if (!isDispatchEnabled || !canAny([PERMISSION.DRIVER_TRIP_EDIT])) {
+  if (!canAny([PERMISSION.DRIVER_TRIP_EDIT])) {
     return null;
   }
 
@@ -46,7 +44,7 @@ export function SyncOptimizeButton({
         action: {
           label: "Open Dispatch",
           onClick: () => {
-            window.open(buildDispatchUrl(targetDate), "_blank", "noopener,noreferrer");
+            navigate({ to: "/dispatch", search: { date: targetDate } });
           },
         },
       });
