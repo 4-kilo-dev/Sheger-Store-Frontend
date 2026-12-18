@@ -301,6 +301,8 @@ export interface BomItem {
   categoryKey?: string;
 }
 
+export type GeocodeStatus = "pending" | "resolved" | "manual" | "failed";
+
 export interface Booking {
   id: string;
   code: string;
@@ -312,9 +314,16 @@ export interface Booking {
   assemblyDate: string;
   eventDate: string;
   dismantleDate: string;
+  assemblyStart?: string;
+  assemblyEnd?: string;
+  disassemblyStart?: string;
+  disassemblyEnd?: string;
   rentalStart?: string;
   rentalEnd?: string;
   venue: string;
+  eventLat?: number | null;
+  eventLng?: number | null;
+  geocodeStatus?: GeocodeStatus | null;
   screenType: ScreenType | "";
   size: number;
   arrangement: string;
@@ -562,9 +571,16 @@ function mapBackendBookingToFrontend(b: any): Booking {
     assemblyDate: normalizeBookingDateTime(b.assemblyStart || b.deliveryDate || b.rentalStart),
     eventDate: normalizeBookingDateTime(b.eventDate),
     dismantleDate: normalizeBookingDateTime(b.disassemblyEnd || b.rentalEnd),
+    assemblyStart: b.assemblyStart ? normalizeBookingDateTime(b.assemblyStart) : undefined,
+    assemblyEnd: b.assemblyEnd ? normalizeBookingDateTime(b.assemblyEnd) : undefined,
+    disassemblyStart: b.disassemblyStart ? normalizeBookingDateTime(b.disassemblyStart) : undefined,
+    disassemblyEnd: b.disassemblyEnd ? normalizeBookingDateTime(b.disassemblyEnd) : undefined,
     rentalStart: b.rentalStart || b.deliveryDate || b.assemblyStart || b.eventDate || "",
     rentalEnd: b.rentalEnd || b.disassemblyEnd || b.eventDate || "",
     venue: b.eventLocation || b.venue || b.location || "",
+    eventLat: parseNumericField(b.eventLat) ?? null,
+    eventLng: parseNumericField(b.eventLng) ?? null,
+    geocodeStatus: (b.geocodeStatus as GeocodeStatus | null) ?? null,
     screenType,
     size,
     arrangement,
@@ -626,11 +642,15 @@ export async function createBookingApi(form: any): Promise<any> {
       : `${form.assemblyDate}T12:00:00.000Z`
     : new Date().toISOString();
 
-  const assemblyEndStr = form.assemblyDate
-    ? form.assemblyDate.includes("T")
-      ? new Date(new Date(form.assemblyDate).getTime() + 3 * 3600000).toISOString()
-      : `${form.assemblyDate}T15:00:00.000Z`
-    : new Date().toISOString();
+  const assemblyEndStr = form.assemblyEnd
+    ? form.assemblyEnd.includes("T")
+      ? new Date(form.assemblyEnd).toISOString()
+      : `${form.assemblyEnd}T15:00:00.000Z`
+    : form.assemblyDate
+      ? form.assemblyDate.includes("T")
+        ? new Date(new Date(form.assemblyDate).getTime() + 3 * 3600000).toISOString()
+        : `${form.assemblyDate}T15:00:00.000Z`
+      : new Date().toISOString();
 
   const dismantleDateStr = form.dismantleDate
     ? form.dismantleDate.includes("T")
@@ -642,6 +662,18 @@ export async function createBookingApi(form: any): Promise<any> {
         : `${form.eventDate}T23:59:00.000Z`
       : new Date().toISOString();
 
+  const disassemblyStartStr = form.disassemblyStart
+    ? form.disassemblyStart.includes("T")
+      ? new Date(form.disassemblyStart).toISOString()
+      : `${form.disassemblyStart}T23:59:59.000Z`
+    : dismantleDateStr;
+
+  const disassemblyEndStr = form.disassemblyEnd
+    ? form.disassemblyEnd.includes("T")
+      ? new Date(form.disassemblyEnd).toISOString()
+      : `${form.disassemblyEnd}T23:59:59.000Z`
+    : disassemblyStartStr;
+
   const screenSize = form.size !== "" && form.size != null ? Number(form.size) : undefined;
   const hasValidSize = screenSize !== undefined && Number.isFinite(screenSize) && screenSize >= 0;
   const arrangementText = String(form.arrangement ?? form.itemServiceSpec ?? "").trim();
@@ -652,15 +684,25 @@ export async function createBookingApi(form: any): Promise<any> {
     eventLocation: form.venue || "TBD",
     deliveryDate: assemblyStartStr,
     rentalStart: eventDateStr,
-    rentalEnd: dismantleDateStr,
+    rentalEnd: disassemblyEndStr,
     assemblyStart: assemblyStartStr,
     assemblyEnd: assemblyEndStr,
-    disassemblyStart: dismantleDateStr,
-    disassemblyEnd: dismantleDateStr,
+    disassemblyStart: disassemblyStartStr,
+    disassemblyEnd: disassemblyEndStr,
     itemServiceType: "Rental",
     notes: form.notes || form.ctoNotes || "",
     customFields: form.customFields || {},
   };
+
+  if (typeof form.eventLat === "number" && Number.isFinite(form.eventLat)) {
+    bookingPayload.eventLat = form.eventLat;
+  }
+  if (typeof form.eventLng === "number" && Number.isFinite(form.eventLng)) {
+    bookingPayload.eventLng = form.eventLng;
+  }
+  if (form.geocodeStatus) {
+    bookingPayload.geocodeStatus = form.geocodeStatus;
+  }
 
   if (arrangementText) {
     bookingPayload.arrangementDetails = arrangementText;

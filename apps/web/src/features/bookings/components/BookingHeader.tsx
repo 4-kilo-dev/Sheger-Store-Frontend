@@ -5,6 +5,7 @@ import { useDateFormatter } from "@/context/CalendarSystemContext";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useSystemCurrency } from "@/hooks/use-system-currency";
 import { PERMISSION } from "@/lib/auth/permission-keys";
+import { PinStatusBadge } from "@/features/dispatch/components/PinStatusBadge";
 import type { Booking } from "@/features/bookings/services/bookings.api";
 
 interface BookingHeaderProps {
@@ -42,6 +43,7 @@ export function BookingHeader({ booking }: BookingHeaderProps) {
             <span className="flex items-center gap-1.5">
               <MapPin className="h-3.5 w-3.5" />
               {booking.venue}
+              <PinStatusBadge booking={booking} />
             </span>
             <span className="flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5" />

@@ -3,6 +3,7 @@ import {
   LayoutDashboard, CalendarRange, Package, Users, BarChart3, Settings,
   ChevronsLeft, ChevronsRight, ChevronRight,
   ClipboardCheck, ShieldAlert, LogOut, Sun, Moon, Menu, X, Trello, Truck, Bell,
+  Route, ExternalLink,
 } from "lucide-react";
 import { useState, useEffect, type ReactNode } from "react";
 import { useMobile } from "@/hooks/use-mobile";
@@ -11,6 +12,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { logoutApi, refreshAuthUserSilently } from "@/features/auth/services/auth.api";
 import { PERMISSION, REPORT_TAB_PERMISSIONS } from "@/lib/auth/permission-keys";
 import { useNotifications } from "@/features/notifications/context/NotificationsContext";
+import { buildDispatchUrl, isDispatchEnabled } from "@/features/dispatch/config";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -190,21 +192,42 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             const active = path.startsWith(to);
             return (
-              <Link
-                key={to}
-                to={to}
-                className="group relative flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition"
-                style={{
-                  background: active ? "var(--surface-2)" : "transparent",
-                  color: active ? "var(--foreground)" : "var(--text-2)",
-                }}
-              >
-                {active && (
-                  <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-r" style={{ background: "var(--accent)" }} />
-                )}
-                <Icon className="h-4 w-4 shrink-0" style={{ color: active ? "var(--accent)" : "currentColor" }} />
-                {(isMobile || !collapsed) && <span>{label}</span>}
-              </Link>
+              <div key={to}>
+                <Link
+                  to={to}
+                  className="group relative flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition"
+                  style={{
+                    background: active ? "var(--surface-2)" : "transparent",
+                    color: active ? "var(--foreground)" : "var(--text-2)",
+                  }}
+                >
+                  {active && (
+                    <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-r" style={{ background: "var(--accent)" }} />
+                  )}
+                  <Icon className="h-4 w-4 shrink-0" style={{ color: active ? "var(--accent)" : "currentColor" }} />
+                  {(isMobile || !collapsed) && <span>{label}</span>}
+                </Link>
+                {to === "/driver-trips" &&
+                  isDispatchEnabled &&
+                  canAny([PERMISSION.DRIVER_TRIP_VIEW, PERMISSION.DRIVER_TRIP_EDIT]) && (
+                    <a
+                      href={buildDispatchUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group relative flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition hover:bg-[var(--surface-2)]"
+                      style={{ color: "var(--text-2)" }}
+                      title="Open Fleet Dispatch"
+                    >
+                      <Route className="h-4 w-4 shrink-0" />
+                      {(isMobile || !collapsed) && (
+                        <>
+                          <span className="flex-1">Dispatch</span>
+                          <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                        </>
+                      )}
+                    </a>
+                  )}
+              </div>
             );
           })}
       </nav>

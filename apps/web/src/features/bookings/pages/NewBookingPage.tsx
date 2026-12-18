@@ -7,7 +7,8 @@ import {
   CheckCircle2, Save, Wrench, MessageSquare,
 } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { createBookingApi, getCustomFieldDefinitionsApi } from "@/features/bookings/services/bookings.api";
+import { createBookingApi, getCustomFieldDefinitionsApi, type GeocodeStatus } from "@/features/bookings/services/bookings.api";
+import { VenueLocationField } from "@/features/dispatch/components/VenueLocationField";
 import { DatePicker } from "@/components/ui/date-picker";
 import { EthTimeSelect } from "@/components/ui/eth-time-select";
 import { useCalendarSystem, useDateFormatter } from "@/context/CalendarSystemContext";
@@ -37,7 +38,13 @@ export function NewBooking() {
   const [step, setStep] = useState(0);
   const [form, setForm] = useState({
     client: "", contactPerson: "", contactPhone: "",
-    venue: "", assemblyDate: "", eventDate: "", dismantleDate: "",
+    venue: "",
+    eventLat: null as number | null,
+    eventLng: null as number | null,
+    geocodeStatus: null as GeocodeStatus | null,
+    assemblyDate: "", assemblyEnd: "",
+    eventDate: "",
+    dismantleDate: "", disassemblyEnd: "",
     rentedDays: 1,
     size: "",
     arrangement: "",
@@ -90,6 +97,20 @@ export function NewBooking() {
         const dismantle = new Date(form.dismantleDate);
         if (dismantle.getTime() < assembly.getTime()) {
           errors.push("Dismantle Date & Time cannot be earlier than Assembly Date & Time");
+        }
+      }
+      if (form.assemblyEnd && form.assemblyDate) {
+        const assembly = new Date(form.assemblyDate);
+        const assemblyEnd = new Date(form.assemblyEnd);
+        if (assemblyEnd.getTime() < assembly.getTime()) {
+          errors.push("Assembly End cannot be earlier than Assembly Start");
+        }
+      }
+      if (form.disassemblyEnd && form.dismantleDate) {
+        const dismantle = new Date(form.dismantleDate);
+        const disassemblyEnd = new Date(form.disassemblyEnd);
+        if (disassemblyEnd.getTime() < dismantle.getTime()) {
+          errors.push("Disassembly End cannot be earlier than Dismantle Start");
         }
       }
       if (!form.rentedDays || form.rentedDays < 1) {
@@ -218,7 +239,23 @@ export function NewBooking() {
           {step === 1 && (
             <Group title="Venue & Date" icon={MapPin}>
               <Field label="Venue / Location">
-                <input value={form.venue} onChange={(e) => set("venue", e.target.value)} placeholder="e.g. Millennium Hall" className={inputCls} />
+                <VenueLocationField
+                  venue={form.venue}
+                  lat={form.eventLat}
+                  lng={form.eventLng}
+                  geocodeStatus={form.geocodeStatus}
+                  onChange={(next) =>
+                    setForm((f) => ({
+                      ...f,
+                      venue: next.venue,
+                      eventLat: next.lat,
+                      eventLng: next.lng,
+                      geocodeStatus: next.geocodeStatus,
+                    }))
+                  }
+                  placeholder="e.g. Millennium Hall"
+                  inputClassName={inputCls}
+                />
               </Field>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Assembly */}
@@ -263,6 +300,54 @@ export function NewBooking() {
                         />
                       )}
                     </Field>
+                    <div className="border-t pt-3 space-y-2" style={{ borderColor: "var(--border)" }}>
+                      <div className="text-[10px] font-semibold" style={{ color: "var(--text-3)" }}>
+                        Assembly End (optional — used for dispatch duration)
+                      </div>
+                      <DatePicker
+                        value={getDateTimeParts(form.assemblyEnd).date}
+                        onChange={(d) =>
+                          set(
+                            "assemblyEnd",
+                            d
+                              ? mergeDateTime(d, getDateTimeParts(form.assemblyEnd).time)
+                              : "",
+                          )
+                        }
+                        minDate={form.assemblyDate ? new Date(form.assemblyDate) : new Date()}
+                      />
+                      {calendarSystem === "ethiopic" ? (
+                        <EthTimeSelect
+                          value={getDateTimeParts(form.assemblyEnd).time}
+                          onChange={(t) =>
+                            set(
+                              "assemblyEnd",
+                              mergeDateTime(
+                                getDateTimeParts(form.assemblyEnd).date ||
+                                  getDateTimeParts(form.assemblyDate).date,
+                                t,
+                              ),
+                            )
+                          }
+                        />
+                      ) : (
+                        <input
+                          type="time"
+                          value={getDateTimeParts(form.assemblyEnd).time}
+                          onChange={(e) =>
+                            set(
+                              "assemblyEnd",
+                              mergeDateTime(
+                                getDateTimeParts(form.assemblyEnd).date ||
+                                  getDateTimeParts(form.assemblyDate).date,
+                                e.target.value,
+                              ),
+                            )
+                          }
+                          className={inputCls}
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -350,6 +435,54 @@ export function NewBooking() {
                         />
                       )}
                     </Field>
+                    <div className="border-t pt-3 space-y-2" style={{ borderColor: "var(--border)" }}>
+                      <div className="text-[10px] font-semibold" style={{ color: "var(--text-3)" }}>
+                        Disassembly End (optional — used for dispatch duration)
+                      </div>
+                      <DatePicker
+                        value={getDateTimeParts(form.disassemblyEnd).date}
+                        onChange={(d) =>
+                          set(
+                            "disassemblyEnd",
+                            d
+                              ? mergeDateTime(d, getDateTimeParts(form.disassemblyEnd).time)
+                              : "",
+                          )
+                        }
+                        minDate={form.dismantleDate ? new Date(form.dismantleDate) : new Date()}
+                      />
+                      {calendarSystem === "ethiopic" ? (
+                        <EthTimeSelect
+                          value={getDateTimeParts(form.disassemblyEnd).time}
+                          onChange={(t) =>
+                            set(
+                              "disassemblyEnd",
+                              mergeDateTime(
+                                getDateTimeParts(form.disassemblyEnd).date ||
+                                  getDateTimeParts(form.dismantleDate).date,
+                                t,
+                              ),
+                            )
+                          }
+                        />
+                      ) : (
+                        <input
+                          type="time"
+                          value={getDateTimeParts(form.disassemblyEnd).time}
+                          onChange={(e) =>
+                            set(
+                              "disassemblyEnd",
+                              mergeDateTime(
+                                getDateTimeParts(form.disassemblyEnd).date ||
+                                  getDateTimeParts(form.dismantleDate).date,
+                                e.target.value,
+                              ),
+                            )
+                          }
+                          className={inputCls}
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

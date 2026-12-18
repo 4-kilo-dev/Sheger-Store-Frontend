@@ -5,7 +5,9 @@ import { MessageSquare } from "lucide-react";
 import {
   getCustomFieldDefinitionsApi,
   updateBookingApi,
+  type GeocodeStatus,
 } from "@/features/bookings/services/bookings.api";
+import { VenueLocationField } from "@/features/dispatch/components/VenueLocationField";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Section } from "@/features/bookings/components/shared/Section";
 import { AdminOverrideBanner } from "@/features/bookings/components/shared/AdminOverrideBanner";
@@ -13,13 +15,18 @@ import type { OverviewSectionProps } from "./types";
 
 type CoreEdits = {
   venue: string;
+  eventLat: number | null;
+  eventLng: number | null;
+  geocodeStatus: GeocodeStatus | null;
   arrangement: string;
   size: string;
   rentedDays: string;
   itemServiceSpec: string;
   assemblyDate: string;
+  assemblyEnd: string;
   eventDate: string;
   dismantleDate: string;
+  disassemblyEnd: string;
 };
 
 function toInputDateTime(value?: string): string {
@@ -59,13 +66,18 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
   );
   const [core, setCore] = useState<CoreEdits>({
     venue: b.venue || "",
+    eventLat: b.eventLat ?? null,
+    eventLng: b.eventLng ?? null,
+    geocodeStatus: b.geocodeStatus ?? null,
     arrangement: b.arrangement || "",
     size: b.size > 0 ? String(b.size) : "",
     rentedDays: b.rentedDays != null && b.rentedDays > 0 ? String(b.rentedDays) : "",
     itemServiceSpec: b.itemServiceSpec || "",
-    assemblyDate: toInputDateTime(b.assemblyDate),
+    assemblyDate: toInputDateTime(b.assemblyStart || b.assemblyDate),
+    assemblyEnd: toInputDateTime(b.assemblyEnd),
     eventDate: toInputDateTime(b.eventDate),
-    dismantleDate: toInputDateTime(b.dismantleDate),
+    dismantleDate: toInputDateTime(b.disassemblyStart || b.dismantleDate),
+    disassemblyEnd: toInputDateTime(b.disassemblyEnd),
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -73,17 +85,22 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
     setCustomFieldsEdits(b.customFields || {});
     setCore({
       venue: b.venue || "",
+      eventLat: b.eventLat ?? null,
+      eventLng: b.eventLng ?? null,
+      geocodeStatus: b.geocodeStatus ?? null,
       arrangement: b.arrangement || "",
       size: b.size > 0 ? String(b.size) : "",
       rentedDays: b.rentedDays != null && b.rentedDays > 0 ? String(b.rentedDays) : "",
       itemServiceSpec: b.itemServiceSpec || "",
-      assemblyDate: toInputDateTime(b.assemblyDate),
+      assemblyDate: toInputDateTime(b.assemblyStart || b.assemblyDate),
+      assemblyEnd: toInputDateTime(b.assemblyEnd),
       eventDate: toInputDateTime(b.eventDate),
-      dismantleDate: toInputDateTime(b.dismantleDate),
+      dismantleDate: toInputDateTime(b.disassemblyStart || b.dismantleDate),
+      disassemblyEnd: toInputDateTime(b.disassemblyEnd),
     });
   }, [b]);
 
-  const setCoreField = (key: keyof CoreEdits, value: string) => {
+  const setCoreField = <K extends keyof CoreEdits>(key: K, value: CoreEdits[K]) => {
     setCore((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -110,12 +127,27 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
         }
 
         const assemblyIso = toIsoOrUndefined(core.assemblyDate);
+        const assemblyEndIso = toIsoOrUndefined(core.assemblyEnd);
         const eventIso = toIsoOrUndefined(core.eventDate);
         const dismantleIso = toIsoOrUndefined(core.dismantleDate);
+        const disassemblyEndIso = toIsoOrUndefined(core.disassemblyEnd);
+
+        if (
+          core.eventLat !== (b.eventLat ?? null) ||
+          core.eventLng !== (b.eventLng ?? null) ||
+          core.geocodeStatus !== (b.geocodeStatus ?? null)
+        ) {
+          payload.eventLat = core.eventLat;
+          payload.eventLng = core.eventLng;
+          payload.geocodeStatus = core.geocodeStatus;
+        }
 
         if (assemblyIso) {
           payload.assemblyStart = assemblyIso;
           payload.deliveryDate = assemblyIso;
+        }
+        if (assemblyEndIso) {
+          payload.assemblyEnd = assemblyEndIso;
         }
         if (eventIso) {
           payload.eventDate = eventIso;
@@ -123,8 +155,11 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
         }
         if (dismantleIso) {
           payload.disassemblyStart = dismantleIso;
-          payload.disassemblyEnd = dismantleIso;
-          payload.rentalEnd = dismantleIso;
+          payload.disassemblyEnd = disassemblyEndIso ?? dismantleIso;
+          payload.rentalEnd = disassemblyEndIso ?? dismantleIso;
+        } else if (disassemblyEndIso) {
+          payload.disassemblyEnd = disassemblyEndIso;
+          payload.rentalEnd = disassemblyEndIso;
         }
       }
 
@@ -161,18 +196,27 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
         {canFullyEdit && (
           <>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <label className="block md:col-span-2">
+              <div className="block md:col-span-2">
                 <span className={labelClass} style={{ color: "var(--text-2)" }}>
                   Venue / Location
                 </span>
-                <input
-                  type="text"
-                  value={core.venue}
-                  onChange={(e) => setCoreField("venue", e.target.value)}
-                  className={fieldClass}
-                  style={{ borderColor: "var(--border)" }}
+                <VenueLocationField
+                  venue={core.venue}
+                  lat={core.eventLat}
+                  lng={core.eventLng}
+                  geocodeStatus={core.geocodeStatus}
+                  onChange={(next) =>
+                    setCore((prev) => ({
+                      ...prev,
+                      venue: next.venue,
+                      eventLat: next.lat,
+                      eventLng: next.lng,
+                      geocodeStatus: next.geocodeStatus,
+                    }))
+                  }
+                  inputClassName={fieldClass}
                 />
-              </label>
+              </div>
               <label className="block">
                 <span className={labelClass} style={{ color: "var(--text-2)" }}>
                   Requested Size (sqm)
@@ -258,6 +302,31 @@ export function BookingSpecificationsEditor({ b, code, caps }: OverviewSectionPr
                 <DatePicker
                   value={core.dismantleDate}
                   onChange={(v) => setCoreField("dismantleDate", v)}
+                  showTime
+                  className="mt-0"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="block">
+                <span className={labelClass} style={{ color: "var(--text-2)" }}>
+                  Assembly End (optional)
+                </span>
+                <DatePicker
+                  value={core.assemblyEnd}
+                  onChange={(v) => setCoreField("assemblyEnd", v)}
+                  showTime
+                  className="mt-0"
+                />
+              </label>
+              <label className="block">
+                <span className={labelClass} style={{ color: "var(--text-2)" }}>
+                  Disassembly End (optional)
+                </span>
+                <DatePicker
+                  value={core.disassemblyEnd}
+                  onChange={(v) => setCoreField("disassemblyEnd", v)}
                   showTime
                   className="mt-0"
                 />

@@ -4,6 +4,8 @@ import { AppShell } from "@/components/app-shell";
 import { type Booking, type BookingStatus } from "@/features/bookings/services/bookings.api";
 import { useBookingsList } from "@/features/bookings/hooks/useBookingsList";
 import { useDateFormatter } from "@/context/CalendarSystemContext";
+import { PinStatusBadge } from "@/features/dispatch/components/PinStatusBadge";
+import { SyncOptimizeButton } from "@/features/dispatch/components/SyncOptimizeButton";
 import {
   Search, Truck, Loader2, MapPin, Calendar, Users, User,
   RotateCcw, AlertCircle, Package, ChevronRight,
@@ -156,18 +158,21 @@ function BookingCard({ booking, colAccent }: { booking: Booking; colAccent: stri
       )}
 
       {DISPATCH_STATUSES.includes(booking.status) && (
-        <div className="mt-3 pt-3 border-t flex items-center gap-1.5 text-[11px]" style={{ borderColor: "var(--border)" }}>
-          {crewCount > 0 ? (
-            <>
-              <Users className="h-3 w-3 shrink-0" style={{ color: colAccent }} />
-              <span style={{ color: "var(--text-2)" }}>{crewCount} crew assigned</span>
-            </>
-          ) : (
-            <>
-              <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
-              <span className="text-amber-400 font-medium">No crew assigned</span>
-            </>
-          )}
+        <div className="mt-3 pt-3 border-t flex items-center justify-between gap-2 text-[11px]" style={{ borderColor: "var(--border)" }}>
+          <div className="flex items-center gap-1.5 min-w-0">
+            {crewCount > 0 ? (
+              <>
+                <Users className="h-3 w-3 shrink-0" style={{ color: colAccent }} />
+                <span style={{ color: "var(--text-2)" }}>{crewCount} crew assigned</span>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="h-3 w-3 shrink-0 text-amber-400" />
+                <span className="text-amber-400 font-medium">No crew assigned</span>
+              </>
+            )}
+          </div>
+          <PinStatusBadge booking={booking} />
         </div>
       )}
 
@@ -268,21 +273,24 @@ export function OperationsPage() {
           </p>
         </div>
 
-        {/* Search */}
-        <div className="relative w-full sm:w-72">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-3)" }} />
-          <input
-            type="text"
-            placeholder="Search bookings, client, venue…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-9 rounded-lg border pl-9 pr-3 text-[13px] outline-none transition focus:ring-2"
-            style={{
-              borderColor: "var(--border)",
-              background: "var(--surface-2)",
-              color: "var(--foreground)",
-            }}
-          />
+        {/* Actions & Search */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <SyncOptimizeButton />
+          <div className="relative w-full sm:w-72">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4" style={{ color: "var(--text-3)" }} />
+            <input
+              type="text"
+              placeholder="Search bookings, client, venue…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full h-9 rounded-lg border pl-9 pr-3 text-[13px] outline-none transition focus:ring-2"
+              style={{
+                borderColor: "var(--border)",
+                background: "var(--surface-2)",
+                color: "var(--foreground)",
+              }}
+            />
+          </div>
         </div>
       </div>
 

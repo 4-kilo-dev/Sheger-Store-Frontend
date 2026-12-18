@@ -6,6 +6,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { AppShell } from "@/components/app-shell";
 import { FilterDropdown, SortButton } from "@/components/filter-dropdown";
 import { StatusBadge, PaymentBadge } from "@/components/status-badge";
+import { PinStatusBadge } from "@/features/dispatch/components/PinStatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -512,7 +513,12 @@ export function BookingsIndex() {
                       <td className="border-b px-4 py-3" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{bookingEthiopianDate(b, "assembly") ?? formatDate(b.assemblyDate)}</td>
                       <td className="border-b px-4 py-3" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{bookingEthiopianDate(b, "event") ?? formatDate(b.eventDate)}</td>
                       <td className="border-b px-4 py-3 font-mono font-semibold" style={{ borderColor: "var(--border)" }}>{bookingDays(b)}</td>
-                      <td className="border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>{b.venue}</td>
+                      <td className="border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
+                        <div className="flex items-center gap-1.5">
+                          <span>{b.venue}</span>
+                          <PinStatusBadge booking={b} />
+                        </div>
+                      </td>
                       <td className="border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
                         <StatusBadge status={b.status} />
                       </td>
@@ -892,7 +898,12 @@ export function BookingsIndex() {
                     <td className="border-b px-3 py-3" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{bookingEthiopianDate(b, "assembly") ?? formatDate(b.assemblyDate)}</td>
                     <td className="border-b px-3 py-3" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{bookingEthiopianDate(b, "event") ?? formatDate(b.eventDate)}</td>
                     <td className="border-b px-3 py-3 font-mono font-semibold" style={{ borderColor: "var(--border)" }}>{bookingDays(b)}</td>
-                    <td className="border-b px-3 py-3" style={{ borderColor: "var(--border)" }}>{b.venue}</td>
+                    <td className="border-b px-3 py-3" style={{ borderColor: "var(--border)" }}>
+                      <div className="flex items-center gap-1.5">
+                        <span>{b.venue}</span>
+                        <PinStatusBadge booking={b} />
+                      </div>
+                    </td>
                     <td className="border-b px-3 py-3 font-mono text-[11px]" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{b.screenType || "—"}</td>
                     <td className="border-b px-3 py-3 font-mono font-semibold" style={{ borderColor: "var(--border)" }}>{b.size}</td>
                     <td className="border-b px-3 py-3 font-mono text-[11px]" style={{ borderColor: "var(--border)", color: "var(--text-2)" }}>{b.arrangement || "—"}</td>
