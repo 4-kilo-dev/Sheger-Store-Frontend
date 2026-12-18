@@ -317,7 +317,7 @@ export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
         );
         const rotY = new THREE.Matrix4().makeRotationAxis(
           new THREE.Vector3(0, 1, 0),
-          -v.bearingRad,
+          Math.PI - v.bearingRad,
         );
 
         const model = new THREE.Matrix4()
