@@ -344,6 +344,48 @@ export function DispatchPage() {
     });
   };
 
+  /** Moves a job stop from one route/trip to another (manual ops override). */
+  const handleReassignStop = (
+    fromRouteId: string,
+    stopId: string,
+    toRouteId: string,
+  ) => {
+    if (!planResult || fromRouteId === toRouteId) return;
+    const fromRoute = planResult.routes.find((r) => r.id === fromRouteId);
+    const stop = fromRoute?.stops.find((s) => s.id === stopId);
+    if (!fromRoute || !stop) return;
+
+    const toRoute = planResult.routes.find((r) => r.id === toRouteId);
+    const nextRoutes = planResult.routes.map((r) => {
+      if (r.id === fromRouteId) {
+        const remaining = r.stops
+          .filter((s) => s.id !== stopId)
+          .sort((a, b) => a.sequence - b.sequence)
+          .map((s, idx) => ({ ...s, sequence: idx }));
+        return { ...r, stops: remaining };
+      }
+      if (r.id === toRouteId) {
+        const sorted = [...r.stops].sort((a, b) => a.sequence - b.sequence);
+        const endIdx = sorted.findIndex((s) => s.stopType === "end");
+        const moved = { ...stop, planRouteId: toRouteId };
+        if (endIdx >= 0) sorted.splice(endIdx, 0, moved);
+        else sorted.push(moved);
+        return {
+          ...r,
+          stops: sorted.map((s, idx) => ({ ...s, sequence: idx })),
+        };
+      }
+      return r;
+    });
+
+    setPlanResult({ ...planResult, routes: nextRoutes });
+    const job = stop.jobId ? jobById.get(stop.jobId) : null;
+    toast.success(
+      `Moved ${job?.title ?? "stop"} → ${toRoute?.vehicleLabel ?? "truck"}`,
+      { description: "Peak load bars & pins updated instantly." },
+    );
+  };
+
   // Debounced OSM geocode autocomplete
   useEffect(() => {
     const q = geocodeQuery.trim();
@@ -960,14 +1002,39 @@ export function DispatchPage() {
                                         {secondsToHHMM(stop.arrivalTime)}–{secondsToHHMM(stop.departureTime)}
                                       </span>
                                     </div>
-                                    <div className="mt-0.5 flex items-center gap-2 text-[10px]" style={{ color: "var(--text-3)" }}>
-                                      <span className="font-medium" style={{ color: badgeColor }}>
-                                        {isDelivery ? "Delivery" : "Pickup"}
-                                      </span>
-                                      <span>{Math.round(job.serviceDurationSec / 60)}m</span>
-                                      <span className="font-data">
-                                        {job.cases}c · {job.weightKg}kg
-                                      </span>
+                                    <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px]" style={{ color: "var(--text-3)" }}>
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-medium" style={{ color: badgeColor }}>
+                                          {isDelivery ? "Delivery" : "Pickup"}
+                                        </span>
+                                        <span>{Math.round(job.serviceDurationSec / 60)}m</span>
+                                        <span className="font-data">
+                                          {job.cases}c · {job.weightKg}kg
+                                        </span>
+                                      </div>
+                                      {routes.length > 1 && (
+                                        <select
+                                          value={route.id}
+                                          onClick={(e) => e.stopPropagation()}
+                                          onChange={(e) => {
+                                            e.stopPropagation();
+                                            handleReassignStop(route.id, stop.id, e.target.value);
+                                          }}
+                                          title="Reassign stop to another truck/trip"
+                                          className="max-w-[115px] rounded border px-1 py-0.5 text-[9px] font-medium outline-none"
+                                          style={{
+                                            background: "var(--surface-2)",
+                                            borderColor: "var(--border)",
+                                            color: "var(--text-2)",
+                                          }}
+                                        >
+                                          {routes.map((opt) => (
+                                            <option key={opt.id} value={opt.id}>
+                                              → {opt.vehicleLabel}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      )}
                                     </div>
                                   </div>
                                 </button>

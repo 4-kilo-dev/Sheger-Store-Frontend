@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Video } from "lucide-react";
 import type {
   GeoJSONSource,
   Map as MapLibreMap,
@@ -71,6 +71,12 @@ const ROUTES_SOURCE_ID = "vortex-dispatch-routes";
 const ROUTES_CASING_LAYER_ID = "vortex-dispatch-routes-casing";
 const ROUTES_LINE_LAYER_ID = "vortex-dispatch-routes-line";
 
+const TRAIL_SOURCE_ID = "vortex-dispatch-trail";
+const TRAIL_GLOW_LAYER_ID = "vortex-dispatch-trail-glow";
+const TRAIL_LINE_LAYER_ID = "vortex-dispatch-trail-line";
+
+const BUILDINGS_3D_LAYER_ID = "vortex-dispatch-buildings-3d";
+
 const ALERTS_SOURCE_ID = "vortex-dispatch-alerts";
 const ALERTS_FILL_LAYER_ID = "vortex-dispatch-alerts-fill";
 const ALERTS_LINE_LAYER_ID = "vortex-dispatch-alerts-line";
@@ -103,6 +109,53 @@ interface DispatchBoardMapProps {
 
 type MapLibreModule = typeof import("maplibre-gl");
 
+/** Adds subtle 3D extruded buildings from OpenFreeMap's vector source. */
+function ensure3dBuildingsLayer(map: MapLibreMap, isLight: boolean) {
+  const existing = map.getLayer(BUILDINGS_3D_LAYER_ID);
+  if (existing) {
+    try {
+      map.setPaintProperty(
+        BUILDINGS_3D_LAYER_ID,
+        "fill-extrusion-color",
+        isLight ? "#d4d4d8" : "#27272a",
+      );
+    } catch {
+      // Ignore if style still settling
+    }
+    return;
+  }
+  const style = map.getStyle();
+  if (!style?.sources || !("openmaptiles" in style.sources)) return;
+  try {
+    map.addLayer(
+      {
+        id: BUILDINGS_3D_LAYER_ID,
+        source: "openmaptiles",
+        "source-layer": "building",
+        type: "fill-extrusion",
+        minzoom: 13,
+        paint: {
+          "fill-extrusion-color": isLight ? "#d4d4d8" : "#27272a",
+          "fill-extrusion-height": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13,
+            0,
+            14.5,
+            ["coalesce", ["get", "render_height"], 10],
+          ],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-opacity": isLight ? 0.55 : 0.65,
+        },
+      },
+      map.getLayer(ROUTES_CASING_LAYER_ID) ? ROUTES_CASING_LAYER_ID : undefined,
+    );
+  } catch {
+    // Non-fatal if source-layer is absent in a style
+  }
+}
+
 function ensureGeoJsonLayers(map: MapLibreMap) {
   if (!map.getSource(ROUTES_SOURCE_ID)) {
     map.addSource(ROUTES_SOURCE_ID, {
@@ -129,6 +182,35 @@ function ensureGeoJsonLayers(map: MapLibreMap) {
         "line-color": ["get", "color"],
         "line-width": 4,
         "line-opacity": 0.96,
+      },
+    });
+  }
+
+  if (!map.getSource(TRAIL_SOURCE_ID)) {
+    map.addSource(TRAIL_SOURCE_ID, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: TRAIL_GLOW_LAYER_ID,
+      type: "line",
+      source: TRAIL_SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 10,
+        "line-opacity": 0.28,
+      },
+    });
+    map.addLayer({
+      id: TRAIL_LINE_LAYER_ID,
+      type: "line",
+      source: TRAIL_SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 5,
+        "line-opacity": 1,
       },
     });
   }
@@ -248,13 +330,16 @@ export function DispatchBoardMap({
   const mapRef = useRef<MapLibreMap | null>(null);
   const maplibreRef = useRef<MapLibreModule | null>(null);
   const [mapReady, setMapReady] = useState(false);
+  const [styleVersion, setStyleVersion] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
   const [isLight, setIsLight] = useState(() => isLightThemeActive());
   const [simPlaying, setSimPlaying] = useState(false);
   const [simSpeed, setSimSpeed] = useState<1 | 2 | 4>(1);
+  const [followCam, setFollowCam] = useState(false);
   const [simTime, setSimTime] = useState<number | null>(null);
   const fleet3dRef = useRef<Fleet3dLayerController | null>(null);
   const simMarkersRef = useRef<MapLibreMarker[]>([]);
+  const markerByJobIdRef = useRef<Map<string, MapLibreMarker>>(new Map());
 
   // Watch Vortex theme toggle (<html class="light"> / <html class="dark">)
   useEffect(() => {
@@ -378,6 +463,12 @@ export function DispatchBoardMap({
 
     const next3d: Fleet3dVehicleState[] = [];
     const seenVehicles = new Set<string>();
+    const trailFeatures: Array<{
+      type: "Feature";
+      properties: { color: string };
+      geometry: { type: "LineString"; coordinates: [number, number][] };
+    }> = [];
+    let followTarget: { lng: number; lat: number; bearingRad: number } | null = null;
 
     // Prefer whichever trip is currently active for a given vehicleId; if between
     // Trip 1 & Trip 2, keep the truck parked cleanly at the depot (never disappear!).
@@ -388,10 +479,43 @@ export function DispatchBoardMap({
       const first = stops[0];
       const last = stops[stops.length - 1];
       const isActive = simTime >= first.arrivalTime && simTime <= last.arrivalTime;
+      const color = getRouteColor(idx);
+      const samplers = routeSamplers.get(route.id) ?? [];
+
+      // Collect traveled breadcrumb trail coords up to simTime
+      const traveled: [number, number][] = [];
+      for (let i = 0; i < stops.length - 1; i += 1) {
+        const st = stops[i];
+        const next = stops[i + 1];
+        const legSampler = samplers[i];
+        if (!legSampler) continue;
+        if (simTime >= next.arrivalTime) {
+          traveled.push(...legSampler.coords);
+        } else if (simTime > st.departureTime && simTime < next.arrivalTime) {
+          const span = Math.max(1, next.arrivalTime - st.departureTime);
+          const t = Math.min(1, Math.max(0, (simTime - st.departureTime) / span));
+          const targetDist = t * legSampler.totalDist;
+          for (let k = 0; k < legSampler.coords.length; k += 1) {
+            if (legSampler.cumDist[k] <= targetDist) traveled.push(legSampler.coords[k]);
+          }
+          const sample = samplePathAt(legSampler, t);
+          traveled.push([sample.lng, sample.lat]);
+          break;
+        } else {
+          break;
+        }
+      }
+      if (traveled.length >= 2) {
+        trailFeatures.push({
+          type: "Feature",
+          properties: { color },
+          geometry: { type: "LineString", coordinates: traveled },
+        });
+      }
+
       if (!isActive) return;
       seenVehicles.add(route.vehicleId);
 
-      const samplers = routeSamplers.get(route.id) ?? [];
       let lngLat: [number, number] | null = null;
       let bearingRad = 0;
 
@@ -425,6 +549,9 @@ export function DispatchBoardMap({
               );
             }
           }
+          if (!followTarget) {
+            followTarget = { lng: lngLat[0], lat: lngLat[1], bearingRad };
+          }
           break;
         }
       }
@@ -434,12 +561,38 @@ export function DispatchBoardMap({
         id: route.vehicleId,
         label: route.vehicleLabel,
         kind: inferVehicleModel(route.vehicleLabel),
-        color: getRouteColor(idx),
+        color,
         lng: lngLat[0],
         lat: lngLat[1],
         bearingRad,
       });
     });
+
+    // Update glowing breadcrumb trail source & dim base line slightly during playback
+    const trailSrc = map.getSource(TRAIL_SOURCE_ID) as GeoJSONSource | undefined;
+    if (trailSrc) {
+      trailSrc.setData({ type: "FeatureCollection", features: trailFeatures });
+    }
+    try {
+      map.setPaintProperty(
+        ROUTES_LINE_LAYER_ID,
+        "line-opacity",
+        simTime > simBounds.min ? 0.35 : 0.96,
+      );
+    } catch {
+      // Ignore before style ready
+    }
+
+    // Smooth Follow-Vehicle drone camera lock during active driving playback
+    if (followCam && simPlaying && (followTarget || next3d[0])) {
+      const target = followTarget ?? next3d[0];
+      map.easeTo({
+        center: [target.lng, target.lat],
+        pitch: 52,
+        zoom: Math.max(map.getZoom(), 14.3),
+        duration: 180,
+      });
+    }
 
     // Keep idle vehicles (between waves or finished for the day) parked visibly at depot
     const d0 = depots[0];
@@ -460,7 +613,7 @@ export function DispatchBoardMap({
     }
 
     ctrl.updateVehicles(next3d);
-  }, [mapReady, routes, routeSamplers, jobs, depots, simBounds, simTime]);
+  }, [mapReady, styleVersion, routes, routeSamplers, jobs, depots, simBounds, simTime, followCam, simPlaying]);
 
   const markersRef = useRef<MapLibreMarker[]>([]);
   const pickMarkerRef = useRef<MapLibreMarker | null>(null);
@@ -501,6 +654,7 @@ export function DispatchBoardMap({
             boostDarkMapLabels(map);
           }
           ensureGeoJsonLayers(map);
+          ensure3dBuildingsLayer(map, isLightThemeActive());
           try {
             const { createFleet3dLayer } = await import("./fleet3dLayer");
             if (cancelled) return;
@@ -586,19 +740,22 @@ export function DispatchBoardMap({
     if (appliedThemeRef.current === isLight) return;
     appliedThemeRef.current = isLight;
 
-    setMapReady(false);
-    map.once("style.load", async () => {
+    map.once("style.load", () => {
       if (!isLight) {
         boostDarkMapLabels(map);
       }
       ensureGeoJsonLayers(map);
+      ensure3dBuildingsLayer(map, isLight);
       const ctrl = fleet3dRef.current;
       if (ctrl && !map.getLayer(ctrl.layer.id)) {
         map.addLayer(ctrl.layer);
       }
-      setMapReady(true);
+      setStyleVersion((v) => v + 1);
+      map.triggerRepaint();
     });
-    map.setStyle(isLight ? OPENFREEMAP_LIGHT_STYLE : OPENFREEMAP_DARK_STYLE);
+    map.setStyle(isLight ? OPENFREEMAP_LIGHT_STYLE : OPENFREEMAP_DARK_STYLE, {
+      diff: false,
+    });
   }, [isLight, mapReady]);
 
   // Update cursor when mode changes
@@ -650,6 +807,7 @@ export function DispatchBoardMap({
     // 2. Rebuild DOM markers
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
+    markerByJobIdRef.current.clear();
 
     const bounds = new maplibregl.LngLatBounds();
     let hasBounds = false;
@@ -755,6 +913,7 @@ export function DispatchBoardMap({
           .setPopup(popup)
           .addTo(map);
         markersRef.current.push(marker);
+        markerByJobIdRef.current.set(job.id, marker);
         bounds.extend([job.lng, job.lat]);
         hasBounds = true;
       }
@@ -801,6 +960,7 @@ export function DispatchBoardMap({
         .setPopup(popup)
         .addTo(map);
       markersRef.current.push(marker);
+      markerByJobIdRef.current.set(job.id, marker);
       bounds.extend([job.lng, job.lat]);
       hasBounds = true;
     }
@@ -813,12 +973,14 @@ export function DispatchBoardMap({
       }
     }
 
-    // Auto-fit when routes arrive or on initial data load
+    // Auto-fit when routes arrive or on initial data load (not on theme switch!)
     if (hasBounds && (routes.length > 0 || !hasAutoFittedRef.current)) {
-      hasAutoFittedRef.current = true;
-      map.fitBounds(bounds, { padding: 64, maxZoom: 15, duration: 550 });
+      if (styleVersion === 0 || !hasAutoFittedRef.current) {
+        hasAutoFittedRef.current = true;
+        map.fitBounds(bounds, { padding: 64, maxZoom: 15, duration: 550 });
+      }
     }
-  }, [depots, jobs, routes, highlightedJobId, mapReady]);
+  }, [depots, jobs, routes, highlightedJobId, mapReady, styleVersion]);
 
   // Render active road alerts polygons
   useEffect(() => {
@@ -847,7 +1009,7 @@ export function DispatchBoardMap({
 
     const source = map.getSource(ALERTS_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData({ type: "FeatureCollection", features: activeFeatures });
-  }, [roadAlerts, mapReady]);
+  }, [roadAlerts, mapReady, styleVersion]);
 
   // Render draft closure points & preview polygon
   useEffect(() => {
@@ -912,7 +1074,7 @@ export function DispatchBoardMap({
 
     const source = map.getSource(DRAFT_SOURCE_ID) as GeoJSONSource | undefined;
     source?.setData({ type: "FeatureCollection", features });
-  }, [draftClosurePoints, mapReady]);
+  }, [draftClosurePoints, mapReady, styleVersion]);
 
   // Purple preview marker for Pick Pin on Map
   useEffect(() => {
@@ -947,16 +1109,24 @@ export function DispatchBoardMap({
     }
   }, [pickedPin, mapReady]);
 
-  // Fly to focused stop when requested by sidebar
+  // Fly to focused stop when requested by sidebar and open its popup
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !focusTarget) return;
-    map.easeTo({
+    map.flyTo({
       center: [focusTarget.lng, focusTarget.lat],
-      zoom: Math.max(map.getZoom(), 14),
-      duration: 450,
+      zoom: Math.max(map.getZoom(), 15.2),
+      pitch: 50,
+      duration: 600,
     });
-  }, [focusTarget, mapReady]);
+    if (highlightedJobId) {
+      const m = markerByJobIdRef.current.get(highlightedJobId);
+      if (m) {
+        const popup = m.getPopup();
+        if (popup && !popup.isOpen()) m.togglePopup();
+      }
+    }
+  }, [focusTarget, mapReady, highlightedJobId]);
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-xl border bg-[var(--surface)]" style={{ borderColor: "var(--border)" }}>
@@ -1037,6 +1207,30 @@ export function DispatchBoardMap({
             }}
             className="h-1.5 flex-1 cursor-pointer accent-[#FDE047]"
           />
+          <button
+            type="button"
+            onClick={() => setFollowCam((f) => !f)}
+            className="flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] font-bold transition"
+            style={{
+              borderColor: followCam
+                ? "#FDE047"
+                : isLight
+                  ? "rgba(24, 24, 27, 0.2)"
+                  : "rgba(255, 255, 255, 0.2)",
+              background: followCam ? "rgba(253, 224, 71, 0.18)" : "transparent",
+              color: followCam
+                ? isLight
+                  ? "#A16207"
+                  : "#FDE047"
+                : isLight
+                  ? "#18181B"
+                  : "#E4E4E7",
+            }}
+            title="Lock 3D drone camera onto moving truck"
+          >
+            <Video className="h-3 w-3" />
+            Cam
+          </button>
           <button
             type="button"
             onClick={() =>
