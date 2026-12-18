@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import type {
   GeoJSONSource,
   Map as MapLibreMap,
@@ -206,6 +207,168 @@ export function DispatchBoardMap({
   const maplibreRef = useRef<MapLibreModule | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [simPlaying, setSimPlaying] = useState(false);
+  const [simTime, setSimTime] = useState<number | null>(null);
+  const simMarkersRef = useRef<MapLibreMarker[]>([]);
+
+  // Compute day playback bounds from all active routes
+  const simBounds = useMemo(() => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const r of routes) {
+      for (const s of r.stops) {
+        if (s.arrivalTime < min) min = s.arrivalTime;
+        if (s.departureTime > max) max = s.departureTime;
+        if (s.arrivalTime > max) max = s.arrivalTime;
+      }
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+      return null;
+    }
+    return { min, max };
+  }, [routes]);
+
+  // Reset simulation clock when a new plan arrives
+  useEffect(() => {
+    setSimPlaying(false);
+    setSimTime(simBounds ? simBounds.min : null);
+  }, [simBounds?.min, simBounds?.max]);
+
+  // Smooth playback loop (~25 simulated minutes per real second)
+  useEffect(() => {
+    if (!simPlaying || !simBounds) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      setSimTime((prev) => {
+        const cur = prev ?? simBounds.min;
+        const next = cur + dtSec * 1500;
+        if (next >= simBounds.max) {
+          setSimPlaying(false);
+          return simBounds.max;
+        }
+        return next;
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [simPlaying, simBounds]);
+
+  // Render moving van/truck markers along each route's polyline at simTime
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const maplibregl = maplibreRef.current;
+    if (!maplibregl) return;
+
+    simMarkersRef.current.forEach((m) => m.remove());
+    simMarkersRef.current = [];
+
+    if (!simBounds || simTime === null || routes.length === 0) return;
+
+    const jobById = new Map(jobs.map((j) => [j.id, j]));
+    const depotById = new Map(depots.map((d) => [d.id, d]));
+
+    const getStopCoord = (
+      route: PlanRoute,
+      stop: PlanRoute["stops"][number],
+    ): [number, number] | null => {
+      if (stop.stopType === "job" && stop.jobId) {
+        const j = jobById.get(stop.jobId);
+        return j ? [j.lng, j.lat] : null;
+      }
+      const d = depots[0] ?? depotById.values().next().value;
+      return d ? [d.lng, d.lat] : null;
+    };
+
+    routes.forEach((route, idx) => {
+      const stops = [...route.stops].sort((a, b) => a.sequence - b.sequence);
+      if (stops.length === 0) return;
+
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      // Only show vehicles that are active on this trip window
+      if (simTime < first.arrivalTime || simTime > last.arrivalTime) return;
+
+      let pos: [number, number] | null = null;
+      let statusLabel = "Driving";
+
+      // Check if parked at a stop (assembly/breakdown/depot)
+      for (let i = 0; i < stops.length; i += 1) {
+        const st = stops[i];
+        if (simTime >= st.arrivalTime && simTime <= st.departureTime) {
+          pos = getStopCoord(route, st);
+          if (st.stopType === "job" && st.jobId) {
+            const j = jobById.get(st.jobId);
+            statusLabel = j
+              ? j.type === "delivery"
+                ? "Assembly"
+                : "Breakdown"
+              : "On site";
+          } else {
+            statusLabel = "At depot";
+          }
+          break;
+        }
+        // Check if driving between stop i and stop i+1
+        const next = stops[i + 1];
+        if (next && simTime > st.departureTime && simTime < next.arrivalTime) {
+          const span = Math.max(1, next.arrivalTime - st.departureTime);
+          const t = Math.min(1, Math.max(0, (simTime - st.departureTime) / span));
+          const legs = route.geometryPolyline
+            ? route.geometryPolyline.split("\n").filter(Boolean)
+            : [];
+          const legCoords = legs[i] ? decodeValhallaShape(legs[i]) : [];
+          if (legCoords.length >= 2) {
+            const fIdx = t * (legCoords.length - 1);
+            const lo = Math.floor(fIdx);
+            const hi = Math.min(legCoords.length - 1, lo + 1);
+            const frac = fIdx - lo;
+            pos = [
+              legCoords[lo][0] + (legCoords[hi][0] - legCoords[lo][0]) * frac,
+              legCoords[lo][1] + (legCoords[hi][1] - legCoords[lo][1]) * frac,
+            ];
+          } else {
+            const a = getStopCoord(route, st);
+            const b = getStopCoord(route, next);
+            if (a && b) {
+              pos = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            }
+          }
+          break;
+        }
+      }
+
+      if (!pos) return;
+      const color = getRouteColor(idx);
+      const shortName = route.vehicleLabel
+        .replace(/\(.*\)/, "")
+        .trim()
+        .slice(0, 14);
+
+      const el = document.createElement("div");
+      el.style.cssText =
+        `display:inline-flex;align-items:center;gap:5px;padding:4px 8px 4px 5px;` +
+        `border-radius:999px;background:#09090B;border:2px solid ${color};` +
+        `color:#FAFAFA;font-family:"JetBrains Mono",monospace;font-size:10px;font-weight:700;` +
+        `box-shadow:0 0 0 4px ${color}33,0 6px 18px rgba(0,0,0,0.55);white-space:nowrap;pointer-events:auto;`;
+      el.innerHTML =
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:${color};color:#09090B;">` +
+        `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">` +
+        `<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/>` +
+        `<path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>` +
+        `<circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg></span>` +
+        `<span>${escapeHtml(shortName)} · ${escapeHtml(statusLabel)}</span>`;
+
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+        .setLngLat(pos)
+        .addTo(map);
+      simMarkersRef.current.push(marker);
+    });
+  }, [mapReady, routes, jobs, depots, simBounds, simTime]);
 
   const markersRef = useRef<MapLibreMarker[]>([]);
   const pickMarkerRef = useRef<MapLibreMarker | null>(null);
@@ -692,6 +855,53 @@ export function DispatchBoardMap({
             : draftClosurePoints.length === 1
               ? "Click 1 more point (auto-buffered rectangle) or continue"
               : `${draftClosurePoints.length} points placed · save closure in sidebar`}
+        </div>
+      )}
+
+      {/* Animated fleet playback scrubber */}
+      {simBounds && simTime !== null && (
+        <div
+          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-3 py-1.5 shadow-xl backdrop-blur-md"
+          style={{
+            background: "rgba(24, 24, 27, 0.94)",
+            borderColor: "rgba(253, 224, 71, 0.35)",
+            color: "#FAFAFA",
+            minWidth: "260px",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (simTime >= simBounds.max) setSimTime(simBounds.min);
+              setSimPlaying((p) => !p);
+            }}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FDE047] text-[#09090B] transition hover:bg-[#FACC15]"
+            aria-label={simPlaying ? "Pause simulation" : "Play simulation"}
+          >
+            {simPlaying ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5 translate-x-[1px]" />
+            )}
+          </button>
+          <input
+            type="range"
+            min={simBounds.min}
+            max={simBounds.max}
+            step={60}
+            value={simTime}
+            onChange={(e) => {
+              setSimPlaying(false);
+              setSimTime(Number(e.target.value));
+            }}
+            className="h-1.5 flex-1 cursor-pointer accent-[#FDE047]"
+          />
+          <span
+            className="w-11 shrink-0 text-right text-[11px] font-bold text-[#FDE047]"
+            style={{ fontFamily: '"JetBrains Mono", monospace' }}
+          >
+            {secondsToHHMM(simTime)}
+          </span>
         </div>
       )}
 
