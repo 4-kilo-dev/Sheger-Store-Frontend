@@ -291,16 +291,15 @@ export function DispatchBoardMap({
     setSimTime(simBounds ? simBounds.min : null);
   }, [simBounds?.min, simBounds?.max]);
 
-  // Precompute arc-length path samplers for every leg of every route (smooth motion!)
+  // Precompute arc-length path samplers for every leg of every route (smooth road-hugging motion!)
   const routeSamplers = useMemo(() => {
     const map = new Map<string, Array<PathSampler | null>>();
     for (const r of routes) {
-      const legs = r.geometryPolyline
-        ? r.geometryPolyline.split("\n").filter(Boolean)
-        : [];
+      // decodeValhallaShape splits "\n" and returns [number, number][][] (one array of [lng,lat] per leg)
+      const decodedLegs = decodeValhallaShape(r.geometryPolyline);
       map.set(
         r.id,
-        legs.map((leg) => buildPathSampler(decodeValhallaShape(leg))),
+        decodedLegs.map((legCoords) => buildPathSampler(legCoords)),
       );
     }
     return map;
