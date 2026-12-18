@@ -20,7 +20,8 @@ import {
   secondsToHHMM,
 } from "../utils/dispatch-math";
 
-const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const OPENFREEMAP_STYLE =
+  "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 const ADDIS_CENTER: [number, number] = [38.7636, 9.0192];
 
 const ROUTES_SOURCE_ID = "vortex-dispatch-routes";

@@ -1,11 +1,11 @@
 import type { Depot, Job, PlanRoute, PlanStop } from "../services/dispatch-board.api";
 
 export const ROUTE_COLORS = [
-  "#FDE047",
-  "#3E93DE",
-  "#30A46C",
-  "#E54666",
-  "#6E56CF",
+  "#38BDF8", // electric sky (high contrast on dark & light maps)
+  "#34D399", // emerald
+  "#FB7185", // rose coral
+  "#A78BFA", // violet
+  "#F97316", // vivid orange
 ] as const;
 
 export const FUEL_PRICE_ETB_PER_LITER = 160;
