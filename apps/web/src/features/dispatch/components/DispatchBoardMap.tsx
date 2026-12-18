@@ -21,8 +21,33 @@ import {
   secondsToHHMM,
 } from "../utils/dispatch-math";
 
-const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
+const OPENFREEMAP_DARK_STYLE = "https://tiles.openfreemap.org/styles/dark";
+const OPENFREEMAP_LIGHT_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const ADDIS_CENTER: [number, number] = [38.7636, 9.0192];
+
+function isLightThemeActive(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("light")
+  );
+}
+
+function boostDarkMapLabels(map: MapLibreMap) {
+  const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.type !== "symbol") continue;
+    const layout = layer.layout as Record<string, unknown> | undefined;
+    if (!layout || !("text-field" in layout)) continue;
+    try {
+      const isPlace = /place|city|town|suburb|quarter|neighbour|poi/i.test(layer.id);
+      map.setPaintProperty(layer.id, "text-color", isPlace ? "#FAFAFA" : "#D4D4D8");
+      map.setPaintProperty(layer.id, "text-halo-color", "#09090B");
+      map.setPaintProperty(layer.id, "text-halo-width", 1.5);
+    } catch {
+      // Ignore layers without text paint properties
+    }
+  }
+}
 
 const ROUTES_SOURCE_ID = "vortex-dispatch-routes";
 const ROUTES_CASING_LAYER_ID = "vortex-dispatch-routes-casing";
@@ -206,9 +231,22 @@ export function DispatchBoardMap({
   const maplibreRef = useRef<MapLibreModule | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [isLight, setIsLight] = useState(() => isLightThemeActive());
   const [simPlaying, setSimPlaying] = useState(false);
   const [simTime, setSimTime] = useState<number | null>(null);
   const simMarkersRef = useRef<MapLibreMarker[]>([]);
+
+  // Watch Vortex theme toggle (<html class="light"> / <html class="dark">)
+  useEffect(() => {
+    const syncTheme = () => setIsLight(isLightThemeActive());
+    syncTheme();
+    const obs = new MutationObserver(syncTheme);
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => obs.disconnect();
+  }, []);
 
   // Compute day playback bounds from all active routes
   const simBounds = useMemo(() => {
@@ -392,7 +430,9 @@ export function DispatchBoardMap({
 
         const map = new maplibregl.Map({
           container: containerRef.current,
-          style: OPENFREEMAP_STYLE,
+          style: isLightThemeActive()
+            ? OPENFREEMAP_LIGHT_STYLE
+            : OPENFREEMAP_DARK_STYLE,
           center: ADDIS_CENTER,
           zoom: 12,
         });
@@ -402,27 +442,8 @@ export function DispatchBoardMap({
         map.on("load", () => {
           if (cancelled) return;
           setMapError(null);
-          // Boost dark-mode label contrast so Addis street & place names read crisply
-          const layers = map.getStyle()?.layers ?? [];
-          for (const layer of layers) {
-            if (layer.type === "symbol") {
-              const layout = layer.layout as Record<string, unknown> | undefined;
-              if (!layout || !("text-field" in layout)) continue;
-              try {
-                const isPlace = /place|city|town|suburb|quarter|neighbour|poi/i.test(
-                  layer.id,
-                );
-                map.setPaintProperty(
-                  layer.id,
-                  "text-color",
-                  isPlace ? "#FAFAFA" : "#D4D4D8",
-                );
-                map.setPaintProperty(layer.id, "text-halo-color", "#09090B");
-                map.setPaintProperty(layer.id, "text-halo-width", 1.5);
-              } catch {
-                // Ignore layers without text paint properties
-              }
-            }
+          if (!isLightThemeActive()) {
+            boostDarkMapLabels(map);
           }
           ensureGeoJsonLayers(map);
           setMapReady(true);
@@ -486,6 +507,29 @@ export function DispatchBoardMap({
       mapRef.current = null;
     };
   }, []);
+
+  // Swap basemap style live whenever Vortex toggles light / dark mode
+  const appliedThemeRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (appliedThemeRef.current === null) {
+      appliedThemeRef.current = isLight;
+      return;
+    }
+    if (appliedThemeRef.current === isLight) return;
+    appliedThemeRef.current = isLight;
+
+    setMapReady(false);
+    map.once("style.load", () => {
+      if (!isLight) {
+        boostDarkMapLabels(map);
+      }
+      ensureGeoJsonLayers(map);
+      setMapReady(true);
+    });
+    map.setStyle(isLight ? OPENFREEMAP_LIGHT_STYLE : OPENFREEMAP_DARK_STYLE);
+  }, [isLight, mapReady]);
 
   // Update cursor when mode changes
   useEffect(() => {
@@ -886,9 +930,13 @@ export function DispatchBoardMap({
         <div
           className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border px-3 py-1.5 shadow-xl backdrop-blur-md"
           style={{
-            background: "rgba(24, 24, 27, 0.94)",
-            borderColor: "rgba(253, 224, 71, 0.35)",
-            color: "#FAFAFA",
+            background: isLight
+              ? "rgba(255, 255, 255, 0.94)"
+              : "rgba(24, 24, 27, 0.94)",
+            borderColor: isLight
+              ? "rgba(234, 179, 8, 0.55)"
+              : "rgba(253, 224, 71, 0.35)",
+            color: isLight ? "#09090B" : "#FAFAFA",
             minWidth: "260px",
           }}
         >
@@ -920,8 +968,11 @@ export function DispatchBoardMap({
             className="h-1.5 flex-1 cursor-pointer accent-[#FDE047]"
           />
           <span
-            className="w-11 shrink-0 text-right text-[11px] font-bold text-[#FDE047]"
-            style={{ fontFamily: '"JetBrains Mono", monospace' }}
+            className="w-11 shrink-0 text-right text-[11px] font-bold"
+            style={{
+              fontFamily: '"JetBrains Mono", monospace',
+              color: isLight ? "#A16207" : "#FDE047",
+            }}
           >
             {secondsToHHMM(simTime)}
           </span>
@@ -933,9 +984,13 @@ export function DispatchBoardMap({
         <div
           className="pointer-events-none absolute left-3 top-3 z-10 hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
           style={{
-            background: "rgba(24, 24, 27, 0.88)",
-            borderColor: "rgba(63, 63, 70, 0.75)",
-            color: "#E4E4E7",
+            background: isLight
+              ? "rgba(255, 255, 255, 0.9)"
+              : "rgba(24, 24, 27, 0.88)",
+            borderColor: isLight
+              ? "rgba(228, 228, 231, 0.95)"
+              : "rgba(63, 63, 70, 0.75)",
+            color: isLight ? "#18181B" : "#E4E4E7",
           }}
         >
           <span className="flex items-center gap-1.5">
