@@ -239,6 +239,26 @@ export function DispatchBoardMap({
 
         map.on("load", () => {
           if (cancelled) return;
+          // Boost dark-mode label contrast so Addis street & place names read crisply
+          const layers = map.getStyle()?.layers ?? [];
+          for (const layer of layers) {
+            if (layer.type === "symbol") {
+              try {
+                const isPlace = /place|city|town|suburb|quarter|neighbour|poi/i.test(
+                  layer.id,
+                );
+                map.setPaintProperty(
+                  layer.id,
+                  "text-color",
+                  isPlace ? "#FAFAFA" : "#D4D4D8",
+                );
+                map.setPaintProperty(layer.id, "text-halo-color", "#09090B");
+                map.setPaintProperty(layer.id, "text-halo-width", 1.5);
+              } catch {
+                // Ignore layers without text paint properties
+              }
+            }
+          }
           ensureGeoJsonLayers(map);
           setMapReady(true);
         });
