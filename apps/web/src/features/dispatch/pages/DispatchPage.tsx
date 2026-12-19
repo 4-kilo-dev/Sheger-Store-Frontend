@@ -14,6 +14,7 @@ import {
   Loader2,
   MapPin,
   Package,
+  PanelLeftClose,
   Plus,
   Route,
   Search,
@@ -298,6 +299,7 @@ export function DispatchPage() {
   const [serviceDate, setServiceDate] = useState(initialDate);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1.0);
   const [activeTab, setActiveTab] = useState<TabId>("dispatch");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [planResult, setPlanResult] = useState<OptimizePlanResponse | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [mapMode, setMapMode] = useState<MapMode>("view");
@@ -607,7 +609,8 @@ export function DispatchPage() {
   return (
     <AppShell>
       <div className="-m-3 md:-m-6 flex flex-col lg:flex-row lg:h-[calc(100vh-3.5rem)] overflow-hidden">
-        {/* Left Control Sidebar */}
+        {/* Left Control Sidebar (collapsible for full-width map view) */}
+        {!sidebarCollapsed && (
         <aside
           className="flex w-full lg:w-[396px] shrink-0 flex-col border-b lg:border-b-0 lg:border-r max-h-[60vh] lg:max-h-none"
           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
@@ -634,18 +637,33 @@ export function DispatchPage() {
                   </p>
                 </div>
               </div>
-              {canEdit && (
-                <span
-                  className="rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+              <div className="flex items-center gap-1.5">
+                {canEdit && (
+                  <span
+                    className="rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                    style={{
+                      borderColor: "rgba(253, 224, 71, 0.35)",
+                      background: "var(--accent-dim)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    Live
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed(true)}
+                  title="Collapse panel for full-width map"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border transition hover:brightness-110"
                   style={{
-                    borderColor: "rgba(253, 224, 71, 0.35)",
-                    background: "var(--accent-dim)",
-                    color: "var(--accent)",
+                    background: "var(--background)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-2)",
                   }}
                 >
-                  Live
-                </span>
-              )}
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             <div
@@ -1686,6 +1704,7 @@ export function DispatchPage() {
             )}
           </div>
         </aside>
+        )}
 
         {/* Right Full-Height Map Canvas */}
         <section className="relative flex-1 min-h-[420px] lg:min-h-0 p-2.5 lg:p-3" style={{ background: "var(--background)" }}>
@@ -1703,6 +1722,8 @@ export function DispatchPage() {
             draftClosurePoints={draftClosurePoints}
             highlightedJobId={highlightedJobId}
             focusTarget={focusTarget}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
             onPickJobPin={({ lat, lng }) => {
               setJobLat(lat);
               setJobLng(lng);

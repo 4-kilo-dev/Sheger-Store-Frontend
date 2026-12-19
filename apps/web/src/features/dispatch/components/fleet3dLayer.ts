@@ -238,6 +238,7 @@ function createLowPolyVehicle(
 export interface Fleet3dLayerController {
   layer: CustomLayerInterface;
   updateVehicles: (vehicles: Fleet3dVehicleState[]) => void;
+  setScaleMultiplier: (multiplier: number) => void;
 }
 
 export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
@@ -246,6 +247,7 @@ export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
   camera.matrixAutoUpdate = false;
   let renderer: THREE.WebGLRenderer | null = null;
   let vehiclesState: Fleet3dVehicleState[] = [];
+  let scaleMultiplier = 1.0;
   const meshes = new Map<string, { group: THREE.Group; color: string; kind: VehicleModelKind }>();
 
   // Soft studio lighting so low-poly bevels pop cleanly on dark & light maps
@@ -279,10 +281,9 @@ export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
 
       const mapZoom = map.getZoom();
       // Keep low-poly trucks bold & unmistakable from neighborhood to city zoom
-      const visualScaleFactor = Math.max(
-        30,
-        Math.min(360, 115 * Math.pow(2, 12.2 - mapZoom)),
-      );
+      const visualScaleFactor =
+        Math.max(30, Math.min(360, 115 * Math.pow(2, 12.2 - mapZoom))) *
+        scaleMultiplier;
 
       const activeIds = new Set(vehiclesState.map((v) => v.id));
       for (const [id, entry] of meshes.entries()) {
@@ -338,6 +339,10 @@ export function createFleet3dLayer(map: MapLibreMap): Fleet3dLayerController {
     layer,
     updateVehicles(next: Fleet3dVehicleState[]) {
       vehiclesState = next;
+      map.triggerRepaint();
+    },
+    setScaleMultiplier(multiplier: number) {
+      scaleMultiplier = Math.max(0.3, Math.min(2.5, multiplier));
       map.triggerRepaint();
     },
   };

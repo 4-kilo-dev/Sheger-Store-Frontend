@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Video } from "lucide-react";
+import { PanelLeftOpen, Pause, Play, SlidersHorizontal, Video } from "lucide-react";
 import type {
   GeoJSONSource,
   Map as MapLibreMap,
@@ -105,6 +105,8 @@ interface DispatchBoardMapProps {
   focusTarget?: FocusTarget | null;
   onPickJobPin: (coords: { lat: number; lng: number }) => void;
   onAddClosurePoint: (lngLat: [number, number]) => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 type MapLibreModule = typeof import("maplibre-gl");
@@ -325,6 +327,8 @@ export function DispatchBoardMap({
   focusTarget,
   onPickJobPin,
   onAddClosurePoint,
+  sidebarCollapsed = false,
+  onToggleSidebar,
 }: DispatchBoardMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -333,6 +337,8 @@ export function DispatchBoardMap({
   const [styleVersion, setStyleVersion] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
   const [isLight, setIsLight] = useState(() => isLightThemeActive());
+  const [vehicleScale, setVehicleScale] = useState(1.0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [simPlaying, setSimPlaying] = useState(false);
   const [simSpeed, setSimSpeed] = useState<1 | 2 | 4>(1);
   const [followCam, setFollowCam] = useState(false);
@@ -389,6 +395,11 @@ export function DispatchBoardMap({
     }
     return map;
   }, [routes]);
+
+  // Push live 3D car scale updates to Three.js layer
+  useEffect(() => {
+    fleet3dRef.current?.setScaleMultiplier(vehicleScale);
+  }, [vehicleScale, mapReady, styleVersion]);
 
   // Gently tilt the map to showcase 3D trucks when playback starts
   useEffect(() => {
@@ -1260,36 +1271,140 @@ export function DispatchBoardMap({
         </div>
       )}
 
-      {/* Map legend (hidden while active mode banner occupies top-left) */}
+      {/* Top-left controls: Expand Sidebar pill + Map Legend + Map Settings (3D Car Scale) */}
       {mode === "view" && (
-        <div
-          className="pointer-events-none absolute left-3 top-3 z-10 hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
-          style={{
-            background: isLight
-              ? "rgba(255, 255, 255, 0.9)"
-              : "rgba(24, 24, 27, 0.88)",
-            borderColor: isLight
-              ? "rgba(228, 228, 231, 0.95)"
-              : "rgba(63, 63, 70, 0.75)",
-            color: isLight ? "#18181B" : "#E4E4E7",
-          }}
-        >
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#FDE047] ring-1 ring-[#09090B]" />
-            Depot
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#3E93DE]" />
-            Delivery
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#E8A030]" />
-            Pickup
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-2 w-3 rounded-[2px] border border-dashed border-[#EF4444] bg-[#EF4444]/30" />
-            Closure
-          </span>
+        <div className="absolute left-3 top-3 z-10 flex flex-col items-start gap-2">
+          <div className="flex items-center gap-2">
+            {sidebarCollapsed && onToggleSidebar && (
+              <button
+                type="button"
+                onClick={onToggleSidebar}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold shadow-md backdrop-blur-md transition hover:brightness-110"
+                style={{
+                  background: isLight
+                    ? "rgba(255, 255, 255, 0.94)"
+                    : "rgba(24, 24, 27, 0.92)",
+                  borderColor: isLight
+                    ? "rgba(234, 179, 8, 0.6)"
+                    : "rgba(253, 224, 71, 0.45)",
+                  color: isLight ? "#A16207" : "#FDE047",
+                }}
+                title="Expand Dispatch panel"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+                Show Panel
+              </button>
+            )}
+
+            <div
+              className="pointer-events-none hidden sm:flex items-center gap-3 rounded-lg border px-2.5 py-1.5 text-[10px] font-medium backdrop-blur-md"
+              style={{
+                background: isLight
+                  ? "rgba(255, 255, 255, 0.9)"
+                  : "rgba(24, 24, 27, 0.88)",
+                borderColor: isLight
+                  ? "rgba(228, 228, 231, 0.95)"
+                  : "rgba(63, 63, 70, 0.75)",
+                color: isLight ? "#18181B" : "#E4E4E7",
+              }}
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#FDE047] ring-1 ring-[#09090B]" />
+                Depot
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#3E93DE]" />
+                Delivery
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-[#E8A030]" />
+                Pickup
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-3 rounded-[2px] border border-dashed border-[#EF4444] bg-[#EF4444]/30" />
+                Closure
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[10px] font-semibold shadow-sm backdrop-blur-md transition hover:brightness-110"
+              style={{
+                background: settingsOpen
+                  ? "rgba(253, 224, 71, 0.16)"
+                  : isLight
+                    ? "rgba(255, 255, 255, 0.92)"
+                    : "rgba(24, 24, 27, 0.9)",
+                borderColor: settingsOpen
+                  ? isLight
+                    ? "#EAB308"
+                    : "#FDE047"
+                  : isLight
+                    ? "rgba(228, 228, 231, 0.95)"
+                    : "rgba(63, 63, 70, 0.75)",
+                color: settingsOpen
+                  ? isLight
+                    ? "#A16207"
+                    : "#FDE047"
+                  : isLight
+                    ? "#18181B"
+                    : "#E4E4E7",
+              }}
+              title="Map settings"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Settings
+            </button>
+          </div>
+
+          {settingsOpen && (
+            <div
+              className="w-56 rounded-xl border p-3 shadow-xl backdrop-blur-md"
+              style={{
+                background: isLight
+                  ? "rgba(255, 255, 255, 0.95)"
+                  : "rgba(24, 24, 27, 0.95)",
+                borderColor: isLight
+                  ? "rgba(228, 228, 231, 0.95)"
+                  : "rgba(63, 63, 70, 0.85)",
+                color: isLight ? "#18181B" : "#FAFAFA",
+              }}
+            >
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold">
+                <span>3D Car Scale</span>
+                <span
+                  className="font-bold"
+                  style={{
+                    fontFamily: '"JetBrains Mono", monospace',
+                    color: isLight ? "#A16207" : "#FDE047",
+                  }}
+                >
+                  {vehicleScale.toFixed(1)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.2}
+                step={0.1}
+                value={vehicleScale}
+                onChange={(e) => setVehicleScale(Number(e.target.value))}
+                className="h-1.5 w-full cursor-pointer accent-[#FDE047]"
+              />
+              <div className="mt-1 flex items-center justify-between text-[9px] opacity-60">
+                <span>0.4× Small</span>
+                <button
+                  type="button"
+                  onClick={() => setVehicleScale(1.0)}
+                  className="underline hover:opacity-100"
+                >
+                  Reset
+                </button>
+                <span>2.2× Large</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
